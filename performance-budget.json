@@ -1,0 +1,60 @@
+{
+ "about": "Limits for measure_cost.py --check: the median of minimumRuns runs of each mode, on 4D 20.8 compiled, Apple Silicon. Dormant: the drop-in install before any accessibility client reads a window. Active: after a client reads the whole window, as VoiceOver does entering it. The large form has 600 buttons and a 2,000-row list box with no grid configuration, which the bridge must still expose as a full grid. Limits sit about 15-25% above 0.41.0's measured cost; 0.42.0 failed every active one. Loosening a limit voids the performance receipt and needs a measured reason in the release notes.",
+ "minimumRuns": 3,
+ "duration": 30000,
+ "modes": {
+  "dormant-dropin": {
+   "variant": "dropin",
+   "wake": false,
+   "limits": {
+    "phases.quiet.cpuPercent": {"max": 4.5},
+    "phases.idle.over100Ms": {"max": 1},
+    "phases.scroll.cpuPercent": {"max": 33},
+    "phases.scroll.over100Ms": {"max": 1},
+    "phases.scroll.maxMs": {"max": 150},
+    "phases.scroll.rssMB": {"max": 310},
+    "openLargeMs.median": {"max": 250}
+   }
+  },
+  "active-dropin": {
+   "variant": "dropin",
+   "wake": true,
+   "limits": {
+    "phases.quiet.cpuPercent": {"max": 5.0},
+    "phases.quiet.wakeElements": {"min": 2500},
+    "phases.quiet.wakeSeconds": {"max": 10},
+    "phases.quiet.fullReadSeconds": {"max": 5},
+    "phases.idle.over100Ms": {"max": 2},
+    "phases.scroll.cpuPercent": {"max": 36},
+    "phases.scroll.over100Ms": {"max": 2},
+    "phases.scroll.maxMs": {"max": 200},
+    "phases.scroll.rssMB": {"max": 340},
+    "latency.gridRows": {"min": 2000},
+    "latency.attributeReadMs": {"max": 5},
+    "latency.attributeReadP95Ms": {"max": 25},
+    "latency.pressMs": {"max": 50},
+    "latency.offscreenCellMs": {"max": 1500}
+   }
+  },
+  "active-area": {
+   "variant": "area",
+   "wake": true,
+   "limits": {
+    "phases.quiet.cpuPercent": {"max": 5.0},
+    "phases.quiet.wakeElements": {"min": 2500},
+    "phases.quiet.wakeSeconds": {"max": 10},
+    "phases.quiet.fullReadSeconds": {"max": 5},
+    "phases.idle.over100Ms": {"max": 2},
+    "phases.scroll.cpuPercent": {"max": 36},
+    "phases.scroll.over100Ms": {"max": 2},
+    "phases.scroll.maxMs": {"max": 200},
+    "phases.scroll.rssMB": {"max": 340},
+    "latency.gridRows": {"min": 2000},
+    "latency.attributeReadMs": {"max": 5},
+    "latency.attributeReadP95Ms": {"max": 25},
+    "latency.pressMs": {"max": 50},
+    "latency.offscreenCellMs": {"max": 1500}
+   }
+  }
+ }
+}

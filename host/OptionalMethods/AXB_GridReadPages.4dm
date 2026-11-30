@@ -19,7 +19,7 @@ For each ($query; $requests)
  $first:=$query.column
  $last:=$first+$query.columnCount
  If (($start<0) | ($end>$descriptor.rows.length) | ($query.rowCount<1) | ($query.rowCount>16) | ($first<0) | ($last>$descriptor.columns.length) | ($query.columnCount<1) | ($query.columnCount>8))
-  return
+  continue
  End if
  $rows:=New collection
  For ($r; $start; $end-1)

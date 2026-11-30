@@ -145,7 +145,15 @@ NSString *AXBValidateGrid(id descriptor) {
     if (descriptor[@"layout"]) {
         id layout = descriptor[@"layout"];
         if (![layout isKindOfClass:NSDictionary.class]) return @"invalid grid layout";
-        for (NSString *axis in @[@"rows", @"columns"]) {
+        // Rows of one height may come as uniformRows, [top, height]: row i is at top + i * height.
+        id uniform = layout[@"uniformRows"];
+        if (uniform) {
+            if (layout[@"rows"] || ![uniform isKindOfClass:NSArray.class] || [uniform count] != 2) return @"invalid uniform grid rows";
+            for (id number in uniform) if (![number isKindOfClass:NSNumber.class] || Bool(number) || !std::isfinite([number doubleValue]) || fabs([number doubleValue]) > 1000000000) return @"invalid grid layout coordinate";
+            if ([uniform[1] doubleValue] <= 0) return @"invalid grid layout size";
+            if (fabs([uniform[0] doubleValue] + [uniform[1] doubleValue] * [descriptor[@"rows"] count]) > 1000000000) return @"invalid grid layout coordinate";
+        }
+        for (NSString *axis in uniform ? @[@"columns"] : @[@"rows", @"columns"]) {
             id extents = layout[axis];
             if (![extents isKindOfClass:NSArray.class] || [extents count] != [descriptor[axis] count]) return @"incomplete grid layout";
             for (id extent in extents) {

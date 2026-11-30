@@ -1,0 +1,45 @@
+// Vertical extents of a list box's shown rows, in form coordinates: [top, height] per row.
+// Rows of one height, the usual case, are measured at three rows and laid out arithmetically,
+// so describing a large list box costs the same as a small one. A list box whose rows can
+// differ in height (a row height array, automatic row height) or whose samples disagree is
+// measured row by row, as before.
+// Returns uniform: [top, height] when every row is the same height, else rows: [[top, height]].
+#DECLARE($name : Text; $column : Integer; $rows : Collection; $positions : Object; $array : Boolean) -> $layout : Object
+var $left; $top; $right; $bottom; $first; $height; $sample : Integer
+var $uniform : Boolean
+var $heights : Pointer
+var $key : Text
+$layout:=New object
+If ($rows.length=0)
+ $layout.rows:=New collection
+ return
+End if
+$uniform:=True
+If ($array)
+ $heights:=LISTBOX Get array(*; $name; lk row height array)
+ $uniform:=Is nil pointer($heights)
+ If ($uniform)
+  $uniform:=LISTBOX Get property(*; $name; lk auto row height)#lk yes
+ End if
+End if
+If ($uniform)
+ LISTBOX GET CELL COORDINATES(*; $name; $column; $positions[$rows[0]]; $left; $first; $right; $bottom)
+ $height:=$bottom-$first
+ $uniform:=$height>0
+ // Hidden rows take no space: shown row i starts i heights below the first.
+ For each ($sample; New collection(Int(($rows.length-1)/2); $rows.length-1))
+  If ($uniform & ($sample>0))
+   LISTBOX GET CELL COORDINATES(*; $name; $column; $positions[$rows[$sample]]; $left; $top; $right; $bottom)
+   $uniform:=(($top-$first)=($sample*$height)) & (($bottom-$top)=$height)
+  End if
+ End for each
+End if
+If ($uniform)
+ $layout.uniform:=New collection($first; $height)
+ return
+End if
+$layout.rows:=New collection
+For each ($key; $rows)
+ LISTBOX GET CELL COORDINATES(*; $name; $column; $positions[$key]; $left; $top; $right; $bottom)
+ $layout.rows.push(New collection($top; $bottom-$top))
+End for each

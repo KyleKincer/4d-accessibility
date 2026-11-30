@@ -30,6 +30,10 @@ jobs:
           match = re.fullmatch(r'v(\d+\.\d+\.\d+)(?:-[a-zA-Z0-9][a-zA-Z0-9.-]*)?', tag)
           assert match and match[1] == pathlib.Path('VERSION').read_text().strip(), 'Tag must match VERSION'
           PY
+      - name: Require a passing performance receipt for this source
+        # measure_cost.py --check --receipt runs on a maintainer's Mac with licensed 4D; this
+        # only checks its receipt names this exact source and budget, before any signing.
+        run: python3 ci/perf_gate.py verify
       - name: Prepare signing credentials
         env:
           APPLE_DEVELOPER_ID_CERTIFICATE: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE }}

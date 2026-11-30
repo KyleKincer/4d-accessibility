@@ -5,8 +5,10 @@ var $node; $reply; $column; $columnsByID; $positions; $known; $frames; $headers;
 var $rows; $columns; $selected; $disabled; $unselectable; $uneditable; $visible; $allKeys; $clip; $frame; $pageRows; $cells; $actual; $rowLayout; $columnLayout; $topology; $visibleKeys : Collection
 var $keys; $selection; $control; $pointer; $previous; $headerPointer : Pointer
 var $name; $key; $columnID; $columnName; $orderState; $text; $expression; $property; $variableName : Text
-var $count; $row; $i; $c; $first; $scrollColumn; $flags; $left; $top; $right; $bottom; $bodyTop; $lockedRight; $locked; $headerHeight; $sortValue; $tableNumber; $fieldNumber; $position; $frameCount; $coordinateOffset : Integer
-var $hierarchical; $enabled; $rebound; $singleClick; $sortable; $headerClick; $array; $grouped; $fallbackEmpty; $styledColumn : Boolean
+var $count; $row; $i; $c; $first; $scrollColumn; $flags; $left; $top; $right; $bottom; $bodyTop; $lockedRight; $locked; $headerHeight; $sortValue; $tableNumber; $fieldNumber; $position; $frameCount; $coordinateOffset; $rowLimit : Integer
+var $hierarchical; $enabled; $rebound; $singleClick; $sortable; $headerClick; $array; $grouped; $fallbackEmpty; $styledColumn; $positionalRows; $rowDisabled : Boolean
+var $rowFlags : Collection
+var $rowGeometry : Object
 var $selectionMode : Integer
 $result:=New object("ok"; False; "error"; "unsupportedLogicalListbox"; "status"; "rejected"; "message"; "Grid is unavailable"; "nodes"; New collection; "pages"; New collection)
 $name:=$options.objectName
@@ -304,52 +306,73 @@ $positions:=New object
 $known:=New object
 $allKeys:=$binding.keys
 If (Not($grouped))
-For ($row; 1; $count)
- $key:=$allKeys[$row-1]
- If (($key="") | (Length($key)>256) | OB Is defined($known; $key))
-  $node.label:=$options.label+": row keys must be unique nonempty text"
-  return
- End if
- $known[$key]:=True
- $flags:=0
- If (Not(Is nil pointer($control)))
-  If (Type($control->)=Boolean array)
-   // Legacy hidden-row arrays use True for hidden, False for visible.
-   $flags:=Num($control->{$row})
-  Else
-   $flags:=$control->{$row}
-  End if
+ // Positional keys are generated unique. Every per-row step below is plain arithmetic:
+ // a large list box is described on every scroll, so no 4D command or allocation runs per row.
+ $positionalRows:=$binding.positionalKeys=True
+ $rowFlags:=$binding.rowFlags
+ $rowLimit:=$count
+ If ($positionalRows & Is nil pointer($control) & ($rowFlags=Null))
+  // Every row shown, keyed "1" to count, none disabled: the rows and their positions are the
+  // cached keys, and only the selected rows need visiting.
+  $rows:=$allKeys
+  $positions:=AXB_GridPositions($state; "index:"+$options.kind; $count; True)
+  $row:=$binding.selected.indexOf(True)
+  While ($row>=0)
+   $selected.push($allKeys[$row])
+   $row:=$binding.selected.indexOf(True; $row+1)
+  End while
+  $rowLimit:=0
  Else
-  If ($binding.rowFlags#Null)
-   $flags:=$binding.rowFlags[$row-1]
-  End if
+  $rowLimit:=$count
  End if
- If (($flags<0) | ($flags>7))
-  return
- End if
- If (New collection(1; 3; 5; 7).indexOf($flags)<0)
-  $rows.push($key)
-  If ($columns.length>0)
-   $column:=$columnsByID[$columns[0].id]
-   LISTBOX GET CELL COORDINATES(*; $name; $column.number; $row; $left; $top; $right; $bottom)
-   $rowLayout.push(New collection($top; $bottom-$top))
+ For ($row; 1; $rowLimit)
+  $key:=$allKeys[$row-1]
+  If (Not($positionalRows))
+   If (($key="") | (Length($key)>256) | OB Is defined($known; $key))
+    $node.label:=$options.label+": row keys must be unique nonempty text"
+    return
+   End if
+   $known[$key]:=True
   End if
-  $positions[$key]:=$row
-  If ($binding.selected[$row-1])
-   $selected.push($key)
-  End if
-  If (New collection(2; 6).indexOf($flags)>=0)
-   $disabled.push($key)
-   $uneditable.push($key)
-  End if
-  If ((New collection(4; 6).indexOf($flags)>=0) & ($selectionMode#lk none))
-   $unselectable.push($key)
-   If (Not($singleClick) & (AXB_KeyIndex($uneditable; $key)<0))
-    $uneditable.push($key)
+  $flags:=0
+  If (Not(Is nil pointer($control)))
+   If (Type($control->)=Boolean array)
+    // Legacy hidden-row arrays use True for hidden, False for visible.
+    $flags:=Num($control->{$row})
+   Else
+    $flags:=$control->{$row}
+   End if
+  Else
+   If ($rowFlags#Null)
+    $flags:=$rowFlags[$row-1]
    End if
   End if
+  If (($flags<0) | ($flags>7))
+   return
+  End if
+  // Odd flags hide the row.
+  If (($flags%2)=0)
+   $rows.push($key)
+   $positions[$key]:=$row
+   If ($binding.selected[$row-1])
+    $selected.push($key)
+   End if
+   $rowDisabled:=($flags=2) | ($flags=6)
+   If ($rowDisabled)
+    $disabled.push($key)
+    $uneditable.push($key)
+   End if
+   If ((($flags=4) | ($flags=6)) & ($selectionMode#lk none))
+    $unselectable.push($key)
+    If (Not($singleClick) & Not($rowDisabled))
+     $uneditable.push($key)
+    End if
+   End if
+  End if
+ End for
+ If ($columns.length>0)
+  $rowGeometry:=AXB_GridRowLayout($name; $columnsByID[$columns[0].id].number; $rows; $positions; $array)
  End if
-End for
 End if
 $rebound:=False
 If ($state.binding#Null)
@@ -392,6 +415,17 @@ If ($state.binding#Null)
      $rebound:=$rebound | (New collection($binding.itemsByKey[$key]).indexOf($state.binding.itemsByKey[$key])#0)
     End if
    End for each
+  End if
+  If (($options.kind="collection") && ($state.binding.items#Null) && ($binding.items#Null) && Not($rebound))
+   // Positional keys: the same position must still hold the same object. A sort in place
+   // keeps the collection but moves its objects. indexOf from a position finds the same object
+   // there at once, so an unchanged list costs one native call per row.
+   For ($row; 0; New collection($binding.items.length; $state.binding.items.length).min()-1)
+    If ($state.binding.items.indexOf($binding.items[$row]; $row)#$row)
+     $rebound:=True
+     break
+    End if
+   End for
   End if
   For each ($columnID; $columnsByID)
    If ($state.columns[$columnID]#Null)
@@ -447,7 +481,12 @@ If ($grouped)
  End for each
  $orderState:=JSON Stringify(New collection($rows; $columns; $topology))
 Else
- $orderState:=JSON Stringify(New collection($rows; $columns))
+ If ($positionalRows)
+  // Positional rows are "1" to the number of shown rows: their count is their order.
+  $orderState:=JSON Stringify(New collection("positional"; $rows.length; $columns))
+ Else
+  $orderState:=JSON Stringify(New collection($rows; $columns))
+ End if
 End if
 If (Compare strings($orderState; $state.orderState; sk char codes)#0)
  $state.order:=$state.order+1
@@ -551,7 +590,27 @@ $descriptor:=New object("generation"; $state.generation; "order"; $state.order; 
 $descriptor.headerHeight:=$headerHeight
 $descriptor.uneditable:=$uneditable
 If ($columns.length>0)
- $descriptor.layout:=New object("rows"; $rowLayout; "columns"; $columnLayout)
+ If ($rowGeometry#Null)
+  If ($rowGeometry.uniform#Null)
+   If ($state.compactRows=Null)
+    $reply:=AXB_Host("info"; New object)
+    $state.compactRows:=($reply.ok=True) && (Value type($reply.nativeStatus)=Is text) && (Position("; compactGridRows 1;"; $reply.nativeStatus)>0)
+   End if
+   If ($state.compactRows=True)
+    // The plugin lays out rows of one height itself: two numbers in place of one pair per row.
+    $descriptor.layout:=New object("uniformRows"; $rowGeometry.uniform; "columns"; $columnLayout)
+   Else
+    For ($i; 0; $rows.length-1)
+     $rowLayout.push(New collection($rowGeometry.uniform[0]+($i*$rowGeometry.uniform[1]); $rowGeometry.uniform[1]))
+    End for
+   End if
+  Else
+   $rowLayout:=$rowGeometry.rows
+  End if
+ End if
+ If ($descriptor.layout=Null)
+  $descriptor.layout:=New object("rows"; $rowLayout; "columns"; $columnLayout)
+ End if
 End if
 $descriptor.actions:=New object("select"; (LISTBOX Get property(*; $name; lk selection mode)>0) & Not($binding.noSelection=True); "reveal"; True; "edit"; True)
 If ($grouped)

@@ -779,7 +779,8 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     if (!layout) return [self screenFrame:self.grid.descriptor[@"frames"][row][column]];
     NSUInteger r = [self.grid indexOfRow:row], c = [self.grid indexOfColumn:column];
     if (r == NSNotFound || c == NSNotFound) return NSZeroRect;
-    NSArray *vertical = layout[@"rows"][r], *horizontal = layout[@"columns"][c];
+    NSArray *uniform = layout[@"uniformRows"], *horizontal = layout[@"columns"][c];
+    NSArray *vertical = uniform ? @[@([uniform[0] doubleValue] + [uniform[1] doubleValue] * r), uniform[1]] : layout[@"rows"][r];
     NSRect rect = NSMakeRect([horizontal[0] doubleValue], [vertical[0] doubleValue], [horizontal[1] doubleValue], [vertical[1] doubleValue]);
     return [self.owner.window convertRectToScreen:[self.owner convertRect:rect toView:nil]];
 }

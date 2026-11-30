@@ -1,10 +1,15 @@
 // Translate actual layout bounds separately from clipped viewport geometry.
 #DECLARE($grid : Object; $offset : Collection; $clip : Collection) -> $result : Object
 var $frames; $headers; $cells; $outline; $item : Object
-var $row; $column : Text
+var $row; $column; $property : Text
 var $frame; $rows; $columns : Collection
 var $left; $top; $right; $bottom : Real
-$result:=OB Copy($grid)
+// A shallow copy: the parts translated below are replaced, and the rest (row keys, selection,
+// row states) is shared, never changed. A deep copy cost one object per row on every scroll.
+$result:=New object
+For each ($property; $grid)
+ $result[$property]:=$grid[$property]
+End for each
 If ($grid.outline#Null)
  $outline:=New object
  For each ($row; $grid.outline)
@@ -19,15 +24,23 @@ If ($grid.outline#Null)
  $result.outline:=$outline
 End if
 If ($grid.layout#Null)
- $rows:=New collection
  $columns:=New collection
- For each ($frame; $grid.layout.rows)
-  $rows.push(New collection($frame[0]+$offset[1]; $frame[1]))
- End for each
  For each ($frame; $grid.layout.columns)
   $columns.push(New collection($frame[0]+$offset[0]; $frame[1]))
  End for each
- $result.layout:=New object("rows"; $rows; "columns"; $columns)
+ If ($grid.layout.uniformRows#Null)
+  // Rows of one height: only their origin moves.
+  $result.layout:=New object("uniformRows"; New collection($grid.layout.uniformRows[0]+$offset[1]; $grid.layout.uniformRows[1]); "columns"; $columns)
+ Else
+  $rows:=$grid.layout.rows
+  If ($offset[1]#0)
+   $rows:=New collection
+   For each ($frame; $grid.layout.rows)
+    $rows.push(New collection($frame[0]+$offset[1]; $frame[1]))
+   End for each
+  End If
+  $result.layout:=New object("rows"; $rows; "columns"; $columns)
+ End if
 End if
 $frames:=New object
 $headers:=New object
