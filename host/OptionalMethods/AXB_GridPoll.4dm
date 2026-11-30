@@ -51,5 +51,7 @@ Use ($token)
  // editor loop. They continue on the ordinary bounded polling schedule.
  $token.fast:=($context.pending#Null)
  // Pages left for the next cycles ask for that cycle promptly.
- $token.again:=(AXB_FormRoots[String(Current form window)].describeAgain=True) | ($context.gridQueue.length>0)
+ // So do pages read now: they reach the plugin with the next exchange, which an unchanged form
+ // would otherwise not have until a client asked again, seconds later.
+ $token.again:=(AXB_FormRoots[String(Current form window)].describeAgain=True) | ($context.gridQueue.length>0) | ($context.gridPages.length>0)
 End use

@@ -22,10 +22,10 @@ import measure_cost
 
 sys.path.insert(0, str(ROOT / "tests"))
 import mac_ax as ax
-from fixture_desktop import wait_for_start
+from fixture_desktop import activate_fixture, wait_for_start
 
 COLLECTION_ROWS, ARRAY_ROWS = 2000, 1500
-LIMIT_SECONDS = 3
+LIMIT_SECONDS = 2
 
 STARTUP = """var $data : Object
 var $window; $i : Integer
@@ -61,7 +61,10 @@ End case
 
 # In place: the same collection, its objects moved under the same positional keys.
 SORT = 'Form.rows.sort(Formula($1.value.amount>$1.value2.amount))\nForm.rows:=Form.rows\n'
-HIDE = 'var $i : Integer\nFor ($i; 1; 10)\n ItemsControl{$i}:=lk row is hidden\nEnd for\nLISTBOX SET ARRAY(*; "Items"; lk control array; ->ItemsControl)\n'
+HIDE = 'var $i : Integer\nFor ($i; 1; 10)\n ItemsControl{$i}:=lk row is hidden\nEnd for\nLISTBOX SET ARRAY(*; "ItemsList"; lk control array; ->ItemsControl)\n'
+
+
+DECLARATIONS = "ARRAY TEXT(Items; 0)\nARRAY LONGINT(Counts; 0)\nARRAY BOOLEAN(ItemsSelection; 0)\nARRAY LONGINT(ItemsControl; 0)\n"
 
 
 def grids_form():
@@ -70,10 +73,10 @@ def grids_form():
                  "selectionMode": "multiple", "left": 10, "top": 10, "width": 420, "height": 300, "scrollbarVertical": "visible",
                  "columns": [{"name": c, "dataSource": "This." + c, "width": 190, "header": {"name": c + "Header", "text": c.title()}}
                              for c in ("name", "amount")]},
-        "Items": {"type": "listbox", "listboxType": "array", "dataSource": "ItemsSelection", "selectionMode": "single",
+        "ItemsList": {"type": "listbox", "listboxType": "array", "dataSource": "ItemsSelection", "selectionMode": "single",
                   "left": 450, "top": 10, "width": 420, "height": 300, "scrollbarVertical": "visible",
-                  "columns": [{"name": "Items", "dataSource": "Items", "width": 200, "header": {"name": "ItemsHeader", "text": "Item"}},
-                              {"name": "Counts", "dataSource": "Counts", "width": 190, "header": {"name": "CountsHeader", "text": "Count"}}]},
+                  "columns": [{"name": "ItemColumn", "dataSource": "Items", "width": 200, "header": {"name": "ItemsHeader", "text": "Item"}},
+                              {"name": "CountColumn", "dataSource": "Counts", "width": 190, "header": {"name": "CountsHeader", "text": "Count"}}]},
         "Sort": {"type": "button", "text": "Sort", "method": "GridSort", "events": ["onClick"], "left": 10, "top": 330, "width": 100, "height": 28},
         "Hide": {"type": "button", "text": "Hide", "method": "GridHide", "events": ["onClick"], "left": 120, "top": 330, "width": 100, "height": 28},
         "Close": {"type": "button", "text": "Close", "action": "cancel", "left": 770, "top": 330, "width": 100, "height": 28},
@@ -84,7 +87,7 @@ def grids_form():
 
 def prepare(server, variant):
     return measure_cost.prepare(server, variant, 1000, name="grids", startup=STARTUP, forms={"Grids": grids_form()},
-                                extra_methods={"GridsForm": FORM_METHOD, "GridSort": SORT, "GridHide": HIDE})
+                                extra_methods={"GridsForm": FORM_METHOD, "GridSort": SORT, "GridHide": HIDE, "Compiler_Grids": DECLARATIONS})
 
 
 def timed(action, done, timeout=LIMIT_SECONDS * 4):
@@ -119,11 +122,11 @@ def main():
     process = subprocess.Popen(command, stdout=log, stderr=log)
     results, failures = {"variant": args.variant, "steps": {}}, []
 
-    def check(condition, message, seconds=None):
+    def check(condition, message, seconds=None, limit=LIMIT_SECONDS):
         results["steps"][message] = {"passed": bool(condition), "seconds": seconds}
         if not condition:
             failures.append(message)
-        elif seconds is not None and seconds > LIMIT_SECONDS:
+        elif seconds is not None and seconds > limit:
             failures.append(f"{message}: took {seconds} s")
         print(("PASS" if condition else "FAIL") + f": {message}" + (f" ({seconds} s)" if seconds is not None else ""), flush=True)
 
@@ -137,10 +140,16 @@ def main():
         wait_for_start(process, project, lambda: (resources / "mark.json").exists(), measure_cost.BUILD, timeout=120)
         woke = measure_cost.wake_read(process.pid, timeout=120)
         results["wake"] = woke
-        check(woke.get("wakeSeconds", 999) <= 10, "the woken window can be read whole within 10 s", woke.get("wakeSeconds"))
+        check(woke.get("wakeSeconds", 999) <= 10, "the woken window can be read whole within 10 s", woke.get("wakeSeconds"), limit=10)
         app = ax.application(process.pid)
         window = app.read("AXWindows")[0]
-        tables = [e for e in measure_cost.children(window) if e.read("AXRole") == "AXTable"]
+        tables, pending = [], [window]
+        while pending:
+            element = pending.pop()
+            if element.read("AXRole") == "AXTable":
+                tables.append(element)
+            else:
+                pending.extend(measure_cost.children(element))
         by_rows = {t.count("AXRows"): t for t in tables}
         check(set(by_rows) == {COLLECTION_ROWS, ARRAY_ROWS}, f"both unconfigured list boxes are grids with every row: {sorted(by_rows)}")
         rows, items = by_rows.get(COLLECTION_ROWS), by_rows.get(ARRAY_ROWS)
@@ -148,7 +157,10 @@ def main():
             raise AssertionError("Missing grids")
 
         def text(table, column, row):
-            cell = table.cell(column, row)
+            try:
+                cell = table.cell(column, row)
+            except RuntimeError:
+                return None  # a grid being replaced, as while 4D publishes a new order
             content = (cell.read("AXChildren") or [cell])[0]
             return content.read("AXValue")
 
@@ -169,12 +181,15 @@ def main():
         _, seconds = timed(lambda: None, lambda: [r.read("AXIndex") for r in items.read("AXSelectedRows") or []] == [999])
         check(seconds is not None, "the array grid reports the pressed row selected", seconds)
 
+        # Revealing and pressing act only while 4D is the active application, as for a person.
+        activate_fixture(process, project, "AXB grids")
         far = rows.cell(0, 1949)
         far_content = (far.read("AXChildren") or [far])[0]
         _, seconds = timed(lambda: far_content.perform("AXScrollToVisible"),
                            lambda: any(r.read("AXIndex") == 1949 for r in rows.read("AXVisibleRows") or []))
         check(seconds is not None, "AXScrollToVisible scrolls row 1,950 into view", seconds)
 
+        activate_fixture(process, project, "AXB grids")
         button = measure_cost.find_role(window, "AXButton", title="Sort")
         _, seconds = timed(lambda: button.press(), lambda: text(rows, 0, 0) == "Row 2000")
         check(seconds is not None, "a sort in place under the same positional keys shows the new first row", seconds)

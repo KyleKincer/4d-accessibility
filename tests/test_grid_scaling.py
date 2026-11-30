@@ -65,8 +65,9 @@ check("While (($context.gridQueue.length>0) & ((Milliseconds-$started)<" in poll
       "Grid page reads are bounded by time per poll, so the form's process stays responsive")
 check("$queries.push($entry.query)" in poll and '"requests"; $queries' in poll,
       "One grid read serves all that grid's queued pages against a single description")
-check("$token.again:=" in poll and "$context.gridQueue.length>0" in poll.split("$token.again:=")[1].splitlines()[0],
-      "Pages left over ask for the next poll at once rather than waiting for the idle interval")
+again = poll.split("$token.again:=")[1].splitlines()[0]
+check("$context.gridQueue.length>0" in again and "$context.gridPages.length>0" in again,
+      "Pages left over, and pages read but not yet sent, ask for the next poll at once rather than waiting for a client to ask again")
 
 check('"fresh"; $context.fresh=True' in poll and "$context.fresh:=True" in code(source("AXB_FormExchange")),
       "Page reads in the callback that just described the form reuse that description")
