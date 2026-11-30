@@ -77,6 +77,30 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(owned.read_text(), "// Existing application behavior\n")
             self.assertEqual((methods / "AXB_Form.4dm").read_text().split("\n", 1)[1], (kit / "host/OptionalMethods/AXB_Form.4dm").read_text())
 
+    def test_area_list_adapter_is_bundled_when_built(self):
+        # A release built where AreaList Pro is installed carries its adapter, in the kit and
+        # alone, and SHA256SUMS lists it. 0.42.0 shipped without it and AreaList hosts broke.
+        from build_component import verify_alp_package
+        version = (ROOT / "VERSION").read_text().strip()
+        built = (ROOT / "build/alp-component-build-report.json").exists()
+        sums = (ROOT / "dist/SHA256SUMS").read_text()
+        alone = ROOT / f"dist/4d-accessibility-area-list-{version}-macos.zip"
+        with zipfile.ZipFile(ROOT / f"dist/4d-accessibility-{version}-macos.zip") as archive:
+            names = archive.namelist()
+        in_kit = any(n.startswith("Components/AccessibilityBridge_ALP.4dbase/") for n in names)
+        self.assertEqual(in_kit, built)
+        self.assertEqual(alone.exists(), built)
+        self.assertEqual(alone.name in sums, built)
+        if not built:
+            self.skipTest("No AreaList Pro adapter was built on this machine")
+        self.assertIn(f"{hashlib.sha256(alone.read_bytes()).hexdigest()}  {alone.name}", sums)
+        self.assertFalse(any("ALP.bundle" in n for n in names), "The licensed AreaList Pro plugin is never shipped")
+        with tempfile.TemporaryDirectory() as temporary:
+            with zipfile.ZipFile(alone) as archive:
+                self.assertTrue(all(p.startswith("AccessibilityBridge_ALP.4dbase/") for p in archive.namelist()))
+                archive.extractall(temporary)
+            verify_alp_package(Path(temporary) / "AccessibilityBridge_ALP.4dbase")
+
     def test_component_download_is_compiled_and_self_contained(self):
         from build_component import verify_package
         with tempfile.TemporaryDirectory() as temporary:

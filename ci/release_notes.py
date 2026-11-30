@@ -13,6 +13,7 @@ DOWNLOADS = """## Which download
 | --- | --- | --- |
 | `4d-accessibility-{version}-macos.zip` | The native plugin, the compiled component, the host-method installer, the integration guides and the skill | Install the bridge in a 4D project on macOS. **Start here.** |
 | `4d-accessibility-{version}-macos.dmg` | The same kit, as a notarized disk image | The same, from a disk image |
+| `4d-accessibility-area-list-{version}-macos.zip` | Only the AreaList Pro adapter, `AccessibilityBridge_ALP.4dbase`, also in the macOS kit | Make AreaList Pro areas accessible. Needs the AreaList Pro plugin, which is not included. |
 | `4d-accessibility.zip` | Only the compiled component | Let 4D's Dependency Manager fetch the component. You still need the plugin and host methods from the macOS kit. 4D requires this file name. |
 | `SHA256SUMS` | Checksums of the other files | Verify a download |
 | `signed-download-checks-{version}.json` | The checks run on these exact files before publication | Audit the release |
