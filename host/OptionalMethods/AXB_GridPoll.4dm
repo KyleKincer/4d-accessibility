@@ -6,7 +6,7 @@
 var $query; $route; $packet; $reply; $token; $entry : Object
 var $key; $node : Text
 var $queries; $remaining : Collection
-var $started : Integer
+var $started; $room : Integer
 If ($context.gridQueue=Null)
  $context.gridQueue:=New collection
  $context.gridQueued:=New object
@@ -24,11 +24,16 @@ $context.gridPages:=New collection
 $started:=Milliseconds
 // Budget per cycle, in milliseconds. One grid is always served, however long it takes.
 While (($context.gridQueue.length>0) & ((Milliseconds-$started)<12))
+ // The plugin takes at most 32 pages in one exchange, across all grids: keep the rest queued.
+ $room:=32-$context.gridPages.length
+ If ($room<=0)
+  break
+ End if
  $node:=$context.gridQueue[0].query.node
  $queries:=New collection
  $remaining:=New collection
  For each ($entry; $context.gridQueue)
-  If ((Compare strings($entry.query.node; $node; sk char codes)=0) & ($queries.length<32))
+  If ((Compare strings($entry.query.node; $node; sk char codes)=0) & ($queries.length<$room))
    $queries.push($entry.query)
    OB REMOVE($context.gridQueued; $entry.key)
   Else

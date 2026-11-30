@@ -24,7 +24,8 @@ RECEIPT = ROOT / "validation/performance-receipt.json"
 # What can change the bridge's cost, or how it is measured and judged. Documentation, release
 # notes, VERSION, tests and other validation records cannot, so editing them keeps a receipt.
 SOURCES = ("src/", "host/", "vendor/", "build.py", "build_component.py", "install_host_methods.py",
-           "manifest.json", "measure_cost.py", "performance-budget.json")
+           "manifest.json", "VERSION", "measure_cost.py", "package_release.py", "performance-budget.json",
+           "tests/mac_ax.py", "tests/fixture_desktop.py", "tests/ReadScreen.swift")
 
 
 def source_files(root=ROOT):
@@ -91,10 +92,18 @@ def problems(receipt_path=RECEIPT, root=ROOT, budget_path=BUDGET):
     if missing:
         found.append("The receipt omits modes: " + ", ".join(missing))
     for name, mode in receipt.get("modes", {}).items():
-        if mode.get("passed") is not True:
-            found.append(f"Mode {name} failed its budget")
-        if len(mode.get("runs", [])) < budget.get("minimumRuns", 1):
-            found.append(f"Mode {name} has {len(mode.get('runs', []))} runs; the budget needs {budget.get('minimumRuns', 1)}")
+        expected = budget["modes"].get(name)
+        runs = mode.get("runs", [])
+        if expected is None:
+            continue
+        if (mode.get("variant"), mode.get("wake")) != (expected["variant"], expected["wake"]):
+            found.append(f"Mode {name} measured another install than the budget names")
+        if len(runs) < budget.get("minimumRuns", 1):
+            found.append(f"Mode {name} has {len(runs)} runs; the budget needs {budget.get('minimumRuns', 1)}")
+        # Judge the recorded runs again: a receipt's own verdict is not trusted.
+        passed, rows = judge(expected, runs)
+        if not passed or mode.get("passed") is not True:
+            found.append(f"Mode {name} is over its budget: " + ", ".join(r["metric"] for r in rows if not r["passed"]))
     return found
 
 

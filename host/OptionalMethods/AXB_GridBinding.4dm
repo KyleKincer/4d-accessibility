@@ -277,7 +277,8 @@ $selectedRows:=New collection
 For each ($value; $selectedKeys)
  $row:=$identities.indexOf($value)
  While ($row>=0)
-  If ($entity & (Value type($value)=Is text))
+  // indexOf compares text without case and with @ as a wildcard: confirm each text match exactly.
+  If (Value type($value)=Is text)
    If (Value type($identities[$row])=Is text)
     If (Compare strings($identities[$row]; $value; sk char codes)=0)
      $selectedRows.push($row)

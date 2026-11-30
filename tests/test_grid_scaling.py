@@ -63,6 +63,10 @@ check(not re.search(r"For \(\$i; 1; [0-9]+\)", poll),
       "Grid page reads have no fixed number per poll: a whole-grid read must not take minutes")
 check("While (($context.gridQueue.length>0) & ((Milliseconds-$started)<" in poll,
       "Grid page reads are bounded by time per poll, so the form's process stays responsive")
+check("$room:=32-$context.gridPages.length" in poll and "($queries.length<$room)" in poll,
+      "One exchange carries at most 32 pages across all grids, the plugin's limit")
+items = code(source("AXB_GridItems"))
+check("For ($row; 0; $source.length-1)\n" in items, "Every position is compared, so any reorder in place retires the generation")
 check("$queries.push($entry.query)" in poll and '"requests"; $queries' in poll,
       "One grid read serves all that grid's queued pages against a single description")
 again = poll.split("$token.again:=")[1].splitlines()[0]

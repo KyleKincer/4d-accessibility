@@ -57,11 +57,20 @@ def api(path, method="GET", data=None, accept="application/vnd.github+json", bas
     return json.loads(body) if accept.endswith("json") and body else body
 
 
+def input_name(tag):
+    return f"{tag} AreaList Pro input"
+
+
+def input_tag(tag):
+    """The input draft's own tag name. A draft creates no tag, and its own name keeps it apart
+    from the release's preview and signed drafts, which use the release tag."""
+    return f"area-list-input-{tag}"
+
+
 def draft_for(tag):
-    """The draft release for a tag. Drafts have no tag yet, so they are found in the list."""
     for page in range(1, 6):
         for release in api(f"/repos/{REPOSITORY}/releases?per_page=100&page={page}"):
-            if release["tag_name"] == tag and release["draft"]:
+            if release["tag_name"] == input_tag(tag) and release["draft"]:
                 return release
     return None
 
@@ -78,6 +87,7 @@ def pack(output):
         raise SystemExit("The AreaList Pro adapter build did not pass")
     check_sources(report)
     verify_alp_package(BUILD / PACKAGE)
+    output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(BUILD / REPORT, REPORT)
         for path in sorted((BUILD / PACKAGE).rglob("*")):
@@ -112,7 +122,7 @@ def fetch(tag):
 
 
 def remove(tag):
-    """Delete the draft that only carried the input, so the workflow creates the signed draft."""
+    """Delete the input draft, once the signed draft holds every download."""
     release = draft_for(tag)
     if release is None:
         return

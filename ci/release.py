@@ -46,7 +46,12 @@ def main(argv=None):
     failures = []
     if git("status", "--porcelain").stdout.strip():
         failures.append("The working tree has uncommitted changes: the receipt and the tag must name committed source")
-    if git("rev-parse", "-q", "--verify", f"refs/tags/{tag}").returncode == 0:
+    head = git("rev-parse", "HEAD").stdout.strip()
+    existing = git("rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}")
+    # A tag this script made on HEAD, not yet pushed, can be resumed with --push.
+    remote = git("ls-remote", "--tags", "origin", f"refs/tags/{tag}").stdout.strip()
+    resume = existing.returncode == 0 and existing.stdout.strip() == head and not remote
+    if existing.returncode == 0 and not resume:
         failures.append(f"Tag {tag} already exists: releases are never replaced")
     for command in FREE_CHECKS:
         if subprocess.run(command, cwd=ROOT).returncode:
@@ -72,18 +77,18 @@ def main(argv=None):
         if subprocess.run(command, cwd=ROOT).returncode:
             print("FAIL: " + " ".join(command) + (" (AreaList Pro must be installed: see build_component.py --alp-plugin)" if "--area-list" in command else ""))
             return 1
-    if git("tag", "-a", tag, "-m", f"Release {tag}").returncode:
-        print(f"FAIL: could not create {tag}")
-        return 1
-    print(f"Tagged {tag}")
+    if not resume:
+        if git("tag", "-a", tag, "-m", f"Release {tag}").returncode:
+            print(f"FAIL: could not create {tag}")
+            return 1
+        print(f"Tagged {tag}")
     if not args.push:
         print(f"Run again with --push, or attach dist/{area_list_input.ASSET} to a draft release for {tag} and push the tag")
         return 0
     # Attach the adapter to a draft for the tag first: the workflow the tag starts fetches it.
-    head = git("rev-parse", "HEAD").stdout.strip()
     draft = area_list_input.draft_for(tag) or area_list_input.api(
         f"/repos/{area_list_input.REPOSITORY}/releases", method="POST",
-        data=json.dumps({"tag_name": tag, "target_commitish": head, "name": tag, "draft": True,
+        data=json.dumps({"tag_name": area_list_input.input_tag(tag), "target_commitish": head, "name": area_list_input.input_name(tag), "draft": True,
                          "body": "Input for the signed release workflow; replaced by the signed draft."}).encode())
     for asset in draft.get("assets", []):
         if asset["name"] == area_list_input.ASSET:

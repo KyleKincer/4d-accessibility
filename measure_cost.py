@@ -228,13 +228,18 @@ def children(element):
     return result
 
 
-def read_tree(element, depth=0, limit=5000):
-    """Read every element as an assistive client would: role, title, value and children."""
+READ_LIMIT = 100000
+
+
+def read_tree(element, depth=0, limit=READ_LIMIT):
+    """Read every element as an assistive client would: role, title, value and children.
+
+    Stops at `limit` elements; a count at the limit means the read was not whole."""
     count = 1
     for name in ("AXRole", "AXTitle", "AXDescription", "AXValue"):
         element.read(name)
     for child in children(element) if depth < 40 else []:
-        count += read_tree(child, depth + 1, limit)
+        count += read_tree(child, depth + 1, limit - count)
         if count >= limit:
             break
     return count
@@ -258,6 +263,8 @@ def wake_read(pid, timeout=120):
         count = read_window(pid)
         took = time.monotonic() - began
         reads += 1
+        if count >= READ_LIMIT:
+            raise AssertionError(f"The window has more than {READ_LIMIT} elements: a whole read is not measured")
         if count == previous and count > 20:
             return {"wakeElements": count, "wakeSeconds": round(time.monotonic() - started, 2),
                     "fullReadSeconds": round(took, 2), "wakeReads": reads}
@@ -297,14 +304,15 @@ def probe_latency(pid):
             began = time.perf_counter()
             button.read("AXTitle"); button.read("AXFrame"); button.read("AXEnabled")
             reads.append((time.perf_counter() - began) * 1000 / 3)
-        presses = []
+        presses, errors = [], 0
         for _ in range(5):
             began = time.perf_counter()
-            button.press()
+            errors += button.press() != 0
             presses.append((time.perf_counter() - began) * 1000)
             time.sleep(0.2)
         result["pressMs"] = round(statistics.median(presses), 1)
         result["pressMaxMs"] = round(max(presses), 1)
+        result["pressErrors"] = errors
     if table is not None:
         result["gridRows"] = table.count("AXRows")
         began = time.perf_counter()
@@ -323,11 +331,13 @@ def probe_latency(pid):
                 value = None
                 while time.monotonic() - began < 30:
                     value = content.read("AXValue")
-                    if value not in (None, "Loading"):
+                    if value == f"Row {target + 1}":
                         break
                     time.sleep(0.01)
                 result["offscreenCellValue"] = value
                 result["offscreenCellMs"] = round((time.monotonic() - began) * 1000)
+                # The value is the row's own, not a neighbour's or a placeholder.
+                result["offscreenCellCorrect"] = int(value == f"Row {target + 1}")
             selection = table.read("AXSelectedRows")
             result["gridSelectionReadable"] = selection is not None
     if reads:
@@ -436,6 +446,14 @@ def check(args, server):
         raise SystemExit("Unknown budget modes: " + ", ".join(unknown))
     if any(budget["modes"][n]["wake"] for n in names) and not ax.trusted():
         raise SystemExit("--check needs Accessibility permission for its active modes")
+    # The receipt names this source: the packages measured must have been built from it.
+    sys.path.insert(0, str(ROOT))
+    from package_release import verify_inputs
+    try:
+        verify_inputs()
+    except (ValueError, KeyError, OSError) as error:
+        raise SystemExit(f"Build the plugin and component from this source first: {error}")
+    source_before = perf_gate.source_hash()
     fixtures, results = {}, {}
     for name in names:
         mode = budget["modes"][name]
@@ -461,9 +479,11 @@ def check(args, server):
         if set(names) != set(budget["modes"]):
             raise SystemExit("A receipt needs every budget mode; drop --mode")
         info = plistlib.loads((APPLICATION.parents[1] / "Info.plist").read_bytes())
+        if perf_gate.source_hash() != source_before:
+            raise SystemExit("The source changed while it was measured; no receipt written")
         receipt = {
             "passed": passed,
-            "sourceSha256": perf_gate.source_hash(),
+            "sourceSha256": source_before,
             "budgetSha256": perf_gate.budget_hash(args.budget),
             "commit": subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip(),
             "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

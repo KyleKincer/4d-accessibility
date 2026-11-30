@@ -30,9 +30,9 @@ for name, mode in modes.items():
     for metric in ("phases.quiet.cpuPercent", "phases.scroll.cpuPercent", "phases.scroll.over100Ms", "phases.scroll.maxMs", "phases.scroll.rssMB"):
         check(metric in mode["limits"], f"{name} budgets {metric}")
     if mode["wake"]:
-        for metric in ("phases.quiet.wakeSeconds", "phases.quiet.fullReadSeconds", "latency.attributeReadMs", "latency.pressMs", "latency.offscreenCellMs"):
+        for metric in ("phases.quiet.wakeSeconds", "phases.quiet.fullReadSeconds", "latency.attributeReadMs", "latency.pressMs", "latency.pressErrors", "latency.offscreenCellMs", "latency.offscreenCellCorrect"):
             check(metric in mode["limits"], f"{name} budgets {metric}")
-        check(mode["limits"].get("phases.quiet.wakeElements", {}).get("min", 0) > 2000,
+        check(mode["limits"].get("phases.quiet.wakeElements", {}).get("min", 0) > 12000,
               f"{name} requires the 2,000-row list box to stay exposed as a grid")
         check(mode["limits"].get("latency.gridRows", {}).get("min") == 2000, f"{name} requires all 2,000 rows")
 
@@ -62,8 +62,19 @@ with tempfile.TemporaryDirectory() as temporary:
     receipt = repo / "validation/performance-receipt.json"
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     base = perf_gate.source_hash(repo)
+    def within(mode):
+        """A run at exactly each limit."""
+        run = {}
+        for path, limit in mode["limits"].items():
+            target = run
+            parts = path.split(".")
+            for part in parts[:-1]:
+                target = target.setdefault(part, {})
+            target[parts[-1]] = limit.get("max", limit.get("min"))
+        return run
     full = {"passed": True, "sourceSha256": base, "budgetSha256": perf_gate.budget_hash(repo / "performance-budget.json"),
-            "modes": {name: {"passed": True, "runs": [{}] * budget["minimumRuns"]} for name in modes}}
+            "modes": {name: {"passed": True, "variant": mode["variant"], "wake": mode["wake"],
+                             "runs": [within(mode)] * budget["minimumRuns"]} for name, mode in modes.items()}}
     receipt.write_text(json.dumps(full))
     gate = lambda: perf_gate.problems(receipt, repo, repo / "performance-budget.json")  # noqa: E731
     check(gate() == [], "A passing receipt for this source passes")
@@ -88,7 +99,10 @@ with tempfile.TemporaryDirectory() as temporary:
     shutil.copy(ROOT / "performance-budget.json", repo / "performance-budget.json")
     for change, message in ((lambda r: r.update(passed=False), "A failed receipt fails"),
                             (lambda r: r["modes"].pop(next(iter(modes))), "A receipt missing a mode fails"),
-                            (lambda r: r["modes"][next(iter(modes))].update(runs=[{}]), "A receipt with too few runs fails")):
+                            (lambda r: r["modes"][next(iter(modes))].update(runs=[within(modes[next(iter(modes))])]), "A receipt with too few runs fails"),
+                            (lambda r: r["modes"][next(iter(modes))].update(runs=[{}] * budget["minimumRuns"]), "A receipt without measurements fails, whatever it claims"),
+                            (lambda r: r["modes"][next(iter(modes))]["runs"][0]["phases"]["scroll"].update(cpuPercent=999) or r["modes"][next(iter(modes))]["runs"].__setitem__(1, r["modes"][next(iter(modes))]["runs"][0]), "Recorded runs over budget fail even when the receipt says passed"),
+                            (lambda r: r["modes"][next(iter(modes))].update(wake=not r["modes"][next(iter(modes))]["wake"]), "A mode measured on another install fails")):
         bad = json.loads(json.dumps(full))
         change(bad)
         receipt.write_text(json.dumps(bad))

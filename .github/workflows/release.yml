@@ -76,7 +76,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          python3 ci/area_list_input.py remove --tag "$RELEASE_TAG"
           python3 - <<'PY'
           import os, pathlib, subprocess
           tag = os.environ['RELEASE_TAG']
@@ -87,6 +86,11 @@ jobs:
               args.append('--prerelease')
           subprocess.run(args + [str(p) for p in sorted(pathlib.Path('dist').iterdir()) if p.is_file()], check=True)
           PY
+      - name: Remove the AreaList Pro input draft, now that the signed draft holds every download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 ci/area_list_input.py remove --tag "$RELEASE_TAG"
       - name: Remove signing credentials
         if: always()
         run: python3 ci/signing_keychain.py cleanup

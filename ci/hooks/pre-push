@@ -4,8 +4,9 @@
 while read -r local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
     refs/tags/v[0-9]*)
-      if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$local_sha^{commit}" 2>/dev/null)" ]; then
-        echo "pre-push: check out $remote_ref before pushing it, so its receipt can be verified" >&2
+      # The receipt is verified against the working tree, so it must be the tag's own tree.
+      if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$local_sha^{commit}" 2>/dev/null)" ] || [ -n "$(git status --porcelain)" ]; then
+        echo "pre-push: check out $remote_ref with a clean tree before pushing it, so its receipt can be verified" >&2
         exit 1
       fi
       python3 ci/perf_gate.py verify || { echo "pre-push: $remote_ref has no passing performance receipt" >&2; exit 1; }

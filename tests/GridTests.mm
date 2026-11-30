@@ -308,6 +308,10 @@ int main(void) {
             NSMutableDictionary *negative = Copy(compact); negative[@"rowCount"] = @(-1);
             Check(AXBValidateGrid(AXBExpandGridRows(@{@"snapshot": @{@"nodes": @[@{@"id": @"g", @"grid": negative}]}})[@"snapshot"][@"nodes"][0][@"grid"]) != nil, "a negative row count is rejected");
             Check(AXBExpandGridRows(@{@"snapshot": @{@"unchanged": @YES}}) != nil, "an envelope without nodes passes through");
+            NSMutableDictionary *huge = Copy(compact); huge[@"rowCount"] = @600000;
+            NSDictionary *twice = AXBExpandGridRows(@{@"snapshot": @{@"nodes": @[@{@"id": @"a", @"grid": huge}, @{@"id": @"b", @"grid": huge}]}});
+            Check(twice[@"snapshot"][@"nodes"][0][@"grid"][@"rows"] && twice[@"snapshot"][@"nodes"][1][@"grid"][@"rowCount"] &&
+                  AXBValidateGrid(twice[@"snapshot"][@"nodes"][1][@"grid"]) != nil, "expanded rows are bounded across an envelope's nodes");
         }
         AXBSession *session = [[AXBSession alloc] initWithIdentifier:@"grid-test" windowID:1];
         NSDictionary *snapshot = Snapshot(descriptor, 1);

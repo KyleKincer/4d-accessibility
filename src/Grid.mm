@@ -69,6 +69,7 @@ static NSArray *PositionalKeys(NSUInteger count) {
         if (!keys) {
             NSMutableArray *built = [NSMutableArray arrayWithCapacity:count];
             for (NSUInteger i = 1; i <= count; i++) [built addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
+            // Few counts are live at once; a host cycling through counts keeps at most 16.
             if (PositionalCache.count >= 16) [PositionalCache removeAllObjects];
             keys = PositionalCache[@(count)] = [built copy];
         }
@@ -77,7 +78,10 @@ static NSArray *PositionalKeys(NSUInteger count) {
 }
 // The shared array for a count if one was built, without building one.
 static NSArray *ExistingPositionalKeys(NSUInteger count) { @synchronized(PositionalLock) { return PositionalCache[@(count)]; } }
-static id ExpandNodes(id nodes) {
+// Rows expanded from counts in one envelope, across its nodes: the most keys explicit rows could
+// have carried within the payload limit, so a few bytes of counts cannot cost more memory.
+static const NSUInteger ExpandedRowLimit = 1000000;
+static id ExpandNodes(id nodes, NSUInteger *budget) {
     if (![nodes isKindOfClass:NSArray.class]) return nodes;
     NSMutableArray *result = nil;
     NSUInteger index = 0;
@@ -85,7 +89,8 @@ static id ExpandNodes(id nodes) {
         NSDictionary *grid = [node isKindOfClass:NSDictionary.class] ? node[@"grid"] : nil;
         id count = [grid isKindOfClass:NSDictionary.class] ? grid[@"rowCount"] : nil;
         // An invalid count, or one beside explicit rows, is left for validation to reject.
-        if (count && !grid[@"rows"] && Integer(count) && [count unsignedIntegerValue] <= 1000000) {
+        if (count && !grid[@"rows"] && Integer(count) && [count unsignedIntegerValue] <= *budget) {
+            *budget -= [count unsignedIntegerValue];
             NSMutableDictionary *expanded = [grid mutableCopy];
             [expanded removeObjectForKey:@"rowCount"];
             expanded[@"rows"] = PositionalKeys([count unsignedIntegerValue]);
@@ -101,7 +106,8 @@ static id ExpandNodes(id nodes) {
 id AXBExpandGridRows(id envelope) {
     NSDictionary *snapshot = [envelope isKindOfClass:NSDictionary.class] ? envelope[@"snapshot"] : nil;
     if (![snapshot isKindOfClass:NSDictionary.class]) return envelope;
-    id nodes = ExpandNodes(snapshot[@"nodes"]), changed = ExpandNodes(snapshot[@"changed"]);
+    NSUInteger budget = ExpandedRowLimit;
+    id nodes = ExpandNodes(snapshot[@"nodes"], &budget), changed = ExpandNodes(snapshot[@"changed"], &budget);
     if (nodes == snapshot[@"nodes"] && changed == snapshot[@"changed"]) return envelope;
     NSMutableDictionary *next = [snapshot mutableCopy];
     if (nodes) next[@"nodes"] = nodes;
