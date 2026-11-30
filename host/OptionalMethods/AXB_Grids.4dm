@@ -70,6 +70,11 @@ For ($position; 1; Size of array($objects))
   $type:=OBJECT Get type(*; $name)
   $view.objectTypes.types[$name]:=$type
  End if
+ // Only these types can be grids. 4D finds an object by searching the form for its name, so
+ // asking every object whether it is visible cost a large form most of each description.
+ If ((($type#Object type listbox) & ($type#Object type subform) & ($type#Object type hierarchical list) & ($type#Object type plugin area)))
+  continue
+ End if
  If (Not(OBJECT Get visible(*; $name)))
   continue
  End if

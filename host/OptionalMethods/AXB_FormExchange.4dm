@@ -204,7 +204,10 @@ $context.controlInputReadAt:=Milliseconds
 OB REMOVE($context; "editorInput")
 $context.editorInputResult:=$reply.editorInputResult
 OB REMOVE($context; "gridPages")
+// The tree was described in this callback: page reads may use its grids' state.
+$context.fresh:=True
 AXB_GridPoll($context; $tree; $reply.gridRequests)
+$context.fresh:=False
 If (Value type($reply.action)#Is object)
  return
 End if

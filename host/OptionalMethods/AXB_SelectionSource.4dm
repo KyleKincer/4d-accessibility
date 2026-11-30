@@ -157,10 +157,16 @@ If (($source.length#$records.length) | ($source.length#$result.count))
  return
 End if
 If ($positional)
- For ($row; 0; $records.length-1)
-  $result.keys.push(String($row+1))
-  $result.selected.push($latest.selected[String($records[$row])]=True)
- End for
+ // Keys from the cache, and only the highlighted records visited: a large selection is
+ // described on every scroll.
+ $result.keys:=AXB_GridPositions($state; "selection"; $records.length)
+ $result.selected:=New collection.resize($records.length; False)
+ For each ($key; $latest.selected)
+  $row:=$records.indexOf(Num($key))
+  If ($row>=0)
+   $result.selected[$row]:=True
+  End if
+ End for each
  $result.identity:=JSON Stringify(New collection("selection"; $tableNumber; $selectionName; $highlight; "positional"))
  $result.positionalKeys:=True
 Else

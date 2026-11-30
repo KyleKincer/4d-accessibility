@@ -20,6 +20,7 @@ as VoiceOver would when it enters the window.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import plistlib
 import shutil
@@ -88,19 +89,27 @@ Case of
   Form.loaded:=Milliseconds
   Form.gaps:=New collection
   Form.row:=1
-  SET TIMER(Choose(Form.phase="quiet"; 60; 1))
+  // While the runner reads the window, tick often to see its go file; then the phase's timer.
+  SET TIMER(1)
  : (Form event code=On Timer)
   $now:=Milliseconds
   If (Form.shown=Null)
-   Form.shown:=$now
-   If (Form.phase#"")
-    CostMark(Form.phase)
-    // The runner may read the window with an accessibility client first.
-    While (Not(File("/RESOURCES/go-"+Form.phase+".txt").exists))
-     DELAY PROCESS(Current process; 2)
-    End while
+   If (Form.phase="")
+    Form.shown:=$now
+   Else
+    If (Form.waiting=Null)
+     Form.waiting:=True
+     CostMark(Form.phase)
+    End if
+    // The runner may read the window with an accessibility client first. Wait between
+    // events, never in a loop: the bridge's own work runs on this process and must not
+    // be blocked while the client reads.
+    If (Not(File("/RESOURCES/go-"+Form.phase+".txt").exists))
+     return
+    End if
     Form.shown:=Milliseconds
     $now:=Form.shown
+    SET TIMER(Choose(Form.phase="quiet"; 60; 1))
    End if
   Else
    Form.gaps.push($now-Form.last)
@@ -152,10 +161,11 @@ def large_form():
     return form(objects, 885, 1000)
 
 
-def prepare(server, variant, duration):
-    fixture = BUILD / f"cost-{variant}"
+def prepare(server, variant, duration, *, name="cost", startup=STARTUP, extra_methods=None, forms=None):
+    """A compiled project for one variant. Other tests pass their own startup, methods and forms."""
+    fixture = BUILD / f"{name}-{variant}"
     if fixture.exists():
-        fixture.rename(BUILD / (f"cost-{variant}-previous-" + uuid.uuid4().hex))
+        fixture.rename(BUILD / (f"{name}-{variant}-previous-" + uuid.uuid4().hex))
     project = project_at(fixture, "Cost")
     sources = fixture / "Project/Sources"
     methods = sources / "Methods"
@@ -165,16 +175,18 @@ def prepare(server, variant, duration):
         shutil.copytree(PACKAGE, fixture / "Components/AccessibilityBridge.4dbase")
         shutil.copytree(BUILD / "AccessibilityBridge.bundle", fixture / "Plugins/AccessibilityBridge.bundle")
     (sources / "DatabaseMethods").mkdir()
-    (sources / "DatabaseMethods/onStartup.4dm").write_text(STARTUP)
+    (sources / "DatabaseMethods/onStartup.4dm").write_text(startup)
     (methods / "CostData.4dm").write_text(DATA)
     (methods / "CostForm.4dm").write_text(FORM_METHOD)
     (methods / "CostMark.4dm").write_text('#DECLARE($phase : Text)\nFile("/RESOURCES/mark.json").setText(JSON Stringify(New object("phase"; $phase; "at"; Milliseconds)))\n')
     (methods / "CostError.4dm").write_text('File("/RESOURCES/error.json").setText(JSON Stringify(New object("error"; Error; "method"; Error method; "line"; Error line)))\nQUIT 4D\nABORT\n')
     (methods / "Compiler_Cost.4dm").write_text("C_LONGINT(CostData; $1)\nC_TEXT(CostData; $2)\nC_OBJECT(CostData; $0)\nC_TEXT(CostMark; $1)\n")
-    for name, definition in (("Small", small_form()), ("Large", large_form())):
-        (sources / "Forms" / name).mkdir(parents=True)
-        (sources / "Forms" / name / "form.4DForm").write_text(json.dumps(definition, indent=2) + "\n")
-    if variant != "none":
+    for method, text in (extra_methods or {}).items():
+        (methods / f"{method}.4dm").write_text(text)
+    for form_name, definition in {"Small": small_form(), "Large": large_form(), **(forms or {})}.items():
+        (sources / "Forms" / form_name).mkdir(parents=True)
+        (sources / "Forms" / form_name / "form.4DForm").write_text(json.dumps(definition, indent=2) + "\n")
+    if variant in ("plugin", "area"):
         install(["--project-dir", str(project.parent), *(["--all-forms"] if variant == "area" else [])])
     (fixture / "Resources").mkdir(exist_ok=True)
     (fixture / "Resources/duration.txt").write_text(str(duration))
@@ -188,7 +200,8 @@ def prepare(server, variant, duration):
             ('$options.components:=New collection\n' if variant == "none" else
              f'$options.components:=New collection(File({literal(fixture / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n') +
             f'$result:=Compile project(File({literal(project)}); $options)', 120)
-    if not (result.get("success") is True and not result.get("errors")):
+    # Warnings, such as a host method overriding the component's of the same name, do not fail it.
+    if not (result.get("success") is True and not [e for e in result.get("errors") or [] if e.get("isError", True)]):
         print(json.dumps(result, indent=2))
         raise SystemExit(f"FAIL: {variant} compilation")
     return fixture, project
@@ -204,16 +217,135 @@ def rss_megabytes(pid):
     return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)], text=True).strip()) / 1024
 
 
-def read_tree(element, depth=0, limit=5000):
-    """Read every element as an assistive client would: role, title, value and children."""
+def children(element):
+    """An element's children as a client reads a long array: its count, then slices."""
+    try:
+        total = element.count("AXChildren")
+    except RuntimeError:
+        return []
+    result = []
+    for index in range(0, total, 500):
+        result.extend(x for x in (element.slice("AXChildren", index, min(500, total - index)) or []) if isinstance(x, ax.Element))
+    return result
+
+
+READ_LIMIT = 100000
+
+
+def read_tree(element, depth=0, limit=READ_LIMIT):
+    """Read every element as an assistive client would: role, title, value and children.
+
+    Stops at `limit` elements; a count at the limit means the read was not whole."""
     count = 1
     for name in ("AXRole", "AXTitle", "AXDescription", "AXValue"):
         element.read(name)
-    for child in (element.read("AXChildren") or []) if depth < 40 else []:
-        count += read_tree(child, depth + 1, limit)
+    for child in children(element) if depth < 40 else []:
+        count += read_tree(child, depth + 1, limit - count)
         if count >= limit:
             break
     return count
+
+
+def read_window(pid):
+    app = ax.application(pid)
+    return sum(read_tree(w) for w in app.read("AXWindows") or [])
+
+
+def wake_read(pid, timeout=120):
+    """Read the whole window as an assistive client entering it would, until the tree settles.
+
+    The first read wakes a dormant process, which publishes its forms shortly after. Reads repeat
+    until two give the same element count. wakeSeconds is the time from the first read until the
+    tree has been read whole and settled; fullReadSeconds is how long that last whole read took."""
+    started = time.monotonic()
+    previous, reads = None, 0
+    while True:
+        began = time.monotonic()
+        count = read_window(pid)
+        took = time.monotonic() - began
+        reads += 1
+        if count >= READ_LIMIT:
+            raise AssertionError(f"The window has more than {READ_LIMIT} elements: a whole read is not measured")
+        if count == previous and count > 20:
+            return {"wakeElements": count, "wakeSeconds": round(time.monotonic() - started, 2),
+                    "fullReadSeconds": round(took, 2), "wakeReads": reads}
+        if time.monotonic() - started > timeout:
+            return {"wakeElements": count, "wakeSeconds": round(time.monotonic() - started, 2),
+                    "fullReadSeconds": round(took, 2), "wakeReads": reads, "wakeSettled": False}
+        previous = count
+        time.sleep(0.3)
+
+
+def find_role(element, role, depth=0, title=None):
+    if element.read("AXRole") == role and (title is None or title in (element.read("AXTitle"), element.read("AXDescription"))):
+        return element
+    if depth > 12:
+        return None
+    for child in children(element) if element.read("AXRole") != "AXTable" else []:
+        found = find_role(child, role, depth + 1, title)
+        if found is not None:
+            return found
+    return None
+
+
+def probe_latency(pid):
+    """Per-action latency an assistive client sees on the woken form: attribute reads on a
+    button and a grid cell, AXPress on a button, and how long an off-screen grid row takes to
+    show its value once asked for."""
+    app = ax.application(pid)
+    window = (app.read("AXWindows") or [None])[0]
+    result = {}
+    if window is None:
+        return result
+    button = find_role(window, "AXButton", title="7")
+    table = find_role(window, "AXTable")
+    reads = []
+    if button is not None:
+        for _ in range(40):
+            began = time.perf_counter()
+            button.read("AXTitle"); button.read("AXFrame"); button.read("AXEnabled")
+            reads.append((time.perf_counter() - began) * 1000 / 3)
+        presses, errors = [], 0
+        for _ in range(5):
+            began = time.perf_counter()
+            errors += button.press() != 0
+            presses.append((time.perf_counter() - began) * 1000)
+            time.sleep(0.2)
+        result["pressMs"] = round(statistics.median(presses), 1)
+        result["pressMaxMs"] = round(max(presses), 1)
+        result["pressErrors"] = errors
+    if table is not None:
+        result["gridRows"] = table.count("AXRows")
+        began = time.perf_counter()
+        rows = table.slice("AXRows", 0, 1)
+        result["gridRowsSliceMs"] = round((time.perf_counter() - began) * 1000, 1)
+        target = min(1500, max(0, result["gridRows"] - 1))
+        if result["gridRows"]:
+            cell = table.cell(0, target)
+            content = (cell.read("AXChildren") or [cell])[0] if cell is not None else None
+            if content is not None:
+                for _ in range(40):
+                    began = time.perf_counter()
+                    content.read("AXRole"); content.read("AXFrame")
+                    reads.append((time.perf_counter() - began) * 1000 / 2)
+                began = time.monotonic()
+                value = None
+                while time.monotonic() - began < 30:
+                    value = content.read("AXValue")
+                    if value == f"Row {target + 1}":
+                        break
+                    time.sleep(0.01)
+                result["offscreenCellValue"] = value
+                result["offscreenCellMs"] = round((time.monotonic() - began) * 1000)
+                # The value is the row's own, not a neighbour's or a placeholder.
+                result["offscreenCellCorrect"] = int(value == f"Row {target + 1}")
+            selection = table.read("AXSelectedRows")
+            result["gridSelectionReadable"] = selection is not None
+    if reads:
+        ordered = sorted(reads)
+        result["attributeReadMs"] = round(statistics.median(ordered), 2)
+        result["attributeReadP95Ms"] = round(ordered[int(len(ordered) * 0.95)], 2)
+    return result
 
 
 def gap_summary(gaps):
@@ -251,10 +383,12 @@ def run(fixture, project, variant, wake, intel):
         while time.monotonic() < deadline:
             if (resources / "error.json").exists():
                 raise AssertionError((resources / "error.json").read_text())
+            # The last phase's end mark is soon replaced by "done", and 4D quits: either counts.
+            current = mark()
+            if current == expected or (expected == "scroll-done" and current == "done"):
+                return
             if process.poll() is not None and expected != "done":
                 raise AssertionError(f"4D exited early: {process.returncode}")
-            if mark() == expected:
-                return
             time.sleep(0.02)
         raise AssertionError(f"Timed out waiting for {expected}")
 
@@ -264,10 +398,9 @@ def run(fixture, project, variant, wake, intel):
         for phase in ("quiet", "idle", "scroll"):
             wait_mark(phase, 120)
             if wake:
-                started = time.monotonic()
-                app = ax.application(process.pid)
-                report["phases"].setdefault(phase, {})["wakeElements"] = sum(read_tree(w) for w in app.read("AXWindows") or [])
-                report["phases"][phase]["wakeSeconds"] = round(time.monotonic() - started, 2)
+                report["phases"].setdefault(phase, {}).update(wake_read(process.pid))
+                if phase == "quiet" and os.environ.get("AXB_COST_PROBE", "1") == "1":
+                    report["latency"] = probe_latency(process.pid)
                 time.sleep(1)
             before = cpu_seconds(process.pid)
             began = time.monotonic()
@@ -295,30 +428,112 @@ def run(fixture, project, variant, wake, intel):
     return report
 
 
+def measure(fixture, project, variant, wake, intel):
+    report = run(fixture, project, variant, wake, intel)
+    report["nativeSha256"] = None if variant == "none" else sha(fixture / "Plugins/AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge")
+    report["componentSha256"] = None if variant == "none" else sha(fixture / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")
+    return report
+
+
+def check(args, server):
+    """Run every mode in the budget and judge each against it; optionally write the receipt."""
+    sys.path.insert(0, str(ROOT / "ci"))
+    import perf_gate
+    budget = json.loads(args.budget.read_text())
+    repeat = max(args.repeat, budget.get("minimumRuns", 1))
+    names = args.mode or list(budget["modes"])
+    unknown = sorted(set(names) - set(budget["modes"]))
+    if unknown:
+        raise SystemExit("Unknown budget modes: " + ", ".join(unknown))
+    if any(budget["modes"][n]["wake"] for n in names) and not ax.trusted():
+        raise SystemExit("--check needs Accessibility permission for its active modes")
+    # The receipt names this source: the packages measured must have been built from it.
+    sys.path.insert(0, str(ROOT))
+    from package_release import verify_inputs
+    try:
+        verify_inputs()
+    except (ValueError, KeyError, OSError) as error:
+        raise SystemExit(f"Build the plugin and component from this source first: {error}")
+    source_before = perf_gate.source_hash()
+    fixtures, results = {}, {}
+    for name in names:
+        mode = budget["modes"][name]
+        if mode["variant"] not in fixtures:
+            fixtures[mode["variant"]] = prepare(server, mode["variant"], budget.get("duration", args.duration))
+        fixture, project = fixtures[mode["variant"]]
+        reports = []
+        for attempt in range(repeat):
+            report = measure(fixture, project, mode["variant"], mode["wake"], args.intel)
+            report["attempt"] = attempt + 1
+            print(json.dumps({"mode": name, **report}), flush=True)
+            reports.append(report)
+        passed, rows = perf_gate.judge(mode, reports)
+        results[name] = {"variant": mode["variant"], "wake": mode["wake"], "passed": passed, "metrics": rows, "runs": reports}
+    print()
+    print(f"{'mode':<14} {'metric':<32} {'median':>10} {'limit':>12}  result")
+    for name, result in results.items():
+        for row in result["metrics"]:
+            limit = (f"<= {row['max']}" if "max" in row else "") + (f" >= {row['min']}" if "min" in row else "")
+            print(f"{name:<14} {row['metric']:<32} {str(row['median']):>10} {limit:>12}  {'ok' if row['passed'] else 'OVER BUDGET'}")
+    passed = all(r["passed"] for r in results.values()) and set(names) == set(budget["modes"])
+    if args.receipt:
+        if set(names) != set(budget["modes"]):
+            raise SystemExit("A receipt needs every budget mode; drop --mode")
+        info = plistlib.loads((APPLICATION.parents[1] / "Info.plist").read_bytes())
+        if perf_gate.source_hash() != source_before:
+            raise SystemExit("The source changed while it was measured; no receipt written")
+        receipt = {
+            "passed": passed,
+            "sourceSha256": source_before,
+            "budgetSha256": perf_gate.budget_hash(args.budget),
+            "commit": subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip(),
+            "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "application": f"4D {info.get('CFBundleShortVersionString', '?')} ({'Rosetta' if args.intel else subprocess.check_output(['uname', '-m'], text=True).strip()})",
+            "macOS": subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip(),
+            "modes": {name: {k: v for k, v in r.items() if k != "runs"} | {"runs": [
+                {key: run.get(key) for key in ("attempt", "phases", "latency", "openLargeMs", "startupSeconds", "nativeSha256", "componentSha256")}
+                for run in r["runs"]]} for name, r in results.items()},
+        }
+        perf_gate.RECEIPT.write_text(json.dumps(receipt, indent=1) + "\n")
+        print(f"\nWrote {perf_gate.RECEIPT.relative_to(ROOT)}; commit it with the source it measured.")
+    print("PASS: within the performance budget" if passed else "FAIL: over the performance budget")
+    return 0 if passed else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--server", required=True, type=Path)
-    parser.add_argument("--variant", choices=("none", "plugin", "area"), action="append", required=True)
+    parser.add_argument("--variant", choices=("none", "dropin", "plugin", "area"), action="append",
+                        help="none: no bridge; dropin: plugin and compiled component only, no host methods or areas; "
+                             "plugin: host methods, no areas; area: host methods and an area in every form")
     parser.add_argument("--duration", type=int, default=30000, help="Milliseconds of each idle and scroll phase")
     parser.add_argument("--wake", action="store_true", help="Read each window with an accessibility client first")
     parser.add_argument("--intel", action="store_true", help="Run 4D under Rosetta")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--check", action="store_true", help="Run every mode in the budget and fail when a median is over its limit")
+    parser.add_argument("--budget", type=Path, default=ROOT / "performance-budget.json")
+    parser.add_argument("--mode", action="append", help="With --check, only this budget mode (repeatable)")
+    parser.add_argument("--receipt", action="store_true", help="With --check, write validation/performance-receipt.json for the release gate")
     args = parser.parse_args()
+    if not args.check and not args.variant:
+        parser.error("Give --variant, or --check")
+    if args.receipt and not args.check:
+        parser.error("--receipt needs --check")
     if subprocess.run(["pgrep", "-x", "4D"], capture_output=True).returncode == 0:
         parser.error("Close 4D before measuring")
     if args.wake and not ax.trusted():
         parser.error("--wake needs Accessibility permission")
     verify_package(PACKAGE)
     server = args.server.expanduser().resolve()
+    if args.check:
+        sys.exit(check(args, server))
     reports = []
     for variant in args.variant:
         fixture, project = prepare(server, variant, args.duration)
         for attempt in range(args.repeat):
-            report = run(fixture, project, variant, args.wake, args.intel)
+            report = measure(fixture, project, variant, args.wake, args.intel)
             report["attempt"] = attempt + 1
-            report["nativeSha256"] = None if variant == "none" else sha(fixture / "Plugins/AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge")
-            report["componentSha256"] = None if variant == "none" else sha(fixture / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")
             print(json.dumps(report), flush=True)
             reports.append(report)
     if args.output:

@@ -59,11 +59,71 @@ NSDictionary *AXBGridGroupActionState(NSDictionary *descriptor, NSString *row) {
     return @{@"parent": group[@"parent"], @"level": group[@"level"], @"kind": group[@"kind"],
         @"label": group[@"label"], @"expanded": group[@"expanded"]};
 }
+// One shared array per row count, for the few counts a window's grids have at once.
+static NSMutableDictionary<NSNumber *, NSArray *> *PositionalCache;
+static NSObject *PositionalLock = [NSObject new];
+static NSArray *PositionalKeys(NSUInteger count) {
+    @synchronized(PositionalLock) {
+        if (!PositionalCache) PositionalCache = [NSMutableDictionary new];
+        NSArray *keys = PositionalCache[@(count)];
+        if (!keys) {
+            NSMutableArray *built = [NSMutableArray arrayWithCapacity:count];
+            for (NSUInteger i = 1; i <= count; i++) [built addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
+            // Few counts are live at once; a host cycling through counts keeps at most 16.
+            if (PositionalCache.count >= 16) [PositionalCache removeAllObjects];
+            keys = PositionalCache[@(count)] = [built copy];
+        }
+        return keys;
+    }
+}
+// The shared array for a count if one was built, without building one.
+static NSArray *ExistingPositionalKeys(NSUInteger count) { @synchronized(PositionalLock) { return PositionalCache[@(count)]; } }
+// Rows expanded from counts in one envelope, across its nodes: the most keys explicit rows could
+// have carried within the payload limit, so a few bytes of counts cannot cost more memory.
+static const NSUInteger ExpandedRowLimit = 1000000;
+static id ExpandNodes(id nodes, NSUInteger *budget) {
+    if (![nodes isKindOfClass:NSArray.class]) return nodes;
+    NSMutableArray *result = nil;
+    NSUInteger index = 0;
+    for (id node in nodes) {
+        NSDictionary *grid = [node isKindOfClass:NSDictionary.class] ? node[@"grid"] : nil;
+        id count = [grid isKindOfClass:NSDictionary.class] ? grid[@"rowCount"] : nil;
+        // An invalid count, or one beside explicit rows, is left for validation to reject.
+        if (count && !grid[@"rows"] && Integer(count) && [count unsignedIntegerValue] <= *budget) {
+            *budget -= [count unsignedIntegerValue];
+            NSMutableDictionary *expanded = [grid mutableCopy];
+            [expanded removeObjectForKey:@"rowCount"];
+            expanded[@"rows"] = PositionalKeys([count unsignedIntegerValue]);
+            NSMutableDictionary *copy = [node mutableCopy];
+            copy[@"grid"] = [expanded copy];
+            if (!result) result = [nodes mutableCopy];
+            result[index] = [copy copy];
+        }
+        index++;
+    }
+    return result ? [result copy] : nodes;
+}
+id AXBExpandGridRows(id envelope) {
+    NSDictionary *snapshot = [envelope isKindOfClass:NSDictionary.class] ? envelope[@"snapshot"] : nil;
+    if (![snapshot isKindOfClass:NSDictionary.class]) return envelope;
+    NSUInteger budget = ExpandedRowLimit;
+    id nodes = ExpandNodes(snapshot[@"nodes"], &budget), changed = ExpandNodes(snapshot[@"changed"], &budget);
+    if (nodes == snapshot[@"nodes"] && changed == snapshot[@"changed"]) return envelope;
+    NSMutableDictionary *next = [snapshot mutableCopy];
+    if (nodes) next[@"nodes"] = nodes;
+    if (changed) next[@"changed"] = changed;
+    NSMutableDictionary *result = [envelope mutableCopy];
+    result[@"snapshot"] = [next copy];
+    return [result copy];
+}
 NSString *AXBValidateGrid(id descriptor) {
     if (![descriptor isKindOfClass:NSDictionary.class]) return @"grid must be an object";
     if (!Text(descriptor[@"generation"], 128, YES) || !Integer(descriptor[@"order"], 1)) return @"invalid grid generation or order";
     NSMutableSet *rows = [NSMutableSet new], *columns = [NSMutableSet new], *locators = [NSMutableSet new];
-    if (!Keys(descriptor[@"rows"], rows)) return @"invalid grid row identities";
+    if (descriptor[@"rowCount"]) return @"positional row count was not expanded";
+    NSArray *positional = [descriptor[@"rows"] isKindOfClass:NSArray.class] && [descriptor[@"rows"] count] ? ExistingPositionalKeys([descriptor[@"rows"] count]) : nil;
+    if (positional && descriptor[@"rows"] == positional) [rows addObjectsFromArray:positional];  // built here: unique by construction
+    else if (!Keys(descriptor[@"rows"], rows)) return @"invalid grid row identities";
     NSArray *definitions = descriptor[@"columns"];
     if (![definitions isKindOfClass:NSArray.class]) return @"invalid grid columns";
     for (id column in definitions) {
@@ -145,7 +205,15 @@ NSString *AXBValidateGrid(id descriptor) {
     if (descriptor[@"layout"]) {
         id layout = descriptor[@"layout"];
         if (![layout isKindOfClass:NSDictionary.class]) return @"invalid grid layout";
-        for (NSString *axis in @[@"rows", @"columns"]) {
+        // Rows of one height may come as uniformRows, [top, height]: row i is at top + i * height.
+        id uniform = layout[@"uniformRows"];
+        if (uniform) {
+            if (layout[@"rows"] || ![uniform isKindOfClass:NSArray.class] || [uniform count] != 2) return @"invalid uniform grid rows";
+            for (id number in uniform) if (![number isKindOfClass:NSNumber.class] || Bool(number) || !std::isfinite([number doubleValue]) || fabs([number doubleValue]) > 1000000000) return @"invalid grid layout coordinate";
+            if ([uniform[1] doubleValue] <= 0) return @"invalid grid layout size";
+            if (fabs([uniform[0] doubleValue] + [uniform[1] doubleValue] * [descriptor[@"rows"] count]) > 1000000000) return @"invalid grid layout coordinate";
+        }
+        for (NSString *axis in uniform ? @[@"columns"] : @[@"rows", @"columns"]) {
             id extents = layout[axis];
             if (![extents isKindOfClass:NSArray.class] || [extents count] != [descriptor[axis] count]) return @"incomplete grid layout";
             for (id extent in extents) {

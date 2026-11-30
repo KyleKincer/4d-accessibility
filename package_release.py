@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 from urllib.parse import quote
 
-from build_component import verify_package
+from build_component import alp_sources, verify_alp_package, verify_package
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
@@ -115,15 +115,42 @@ def verify_inputs():
     return version, plugin, package
 
 
+def verify_alp(version):
+    """The AreaList Pro adapter built from this source, or None when none was built here.
+
+    Building it needs the licensed AreaList Pro plugin, so only a Mac that has it can. A build
+    that does not match this version or source fails rather than being left out quietly."""
+    package = BUILD / "AccessibilityBridge_ALP.4dbase"
+    report_path = BUILD / "alp-component-build-report.json"
+    if not package.exists() and not report_path.exists():
+        return None
+    report = json.loads(report_path.read_text())
+    if not report.get("passed") or report.get("version") != version:
+        raise ValueError("AreaList Pro adapter build does not match VERSION")
+    expected = {str(p.relative_to(ROOT)): sha(p) for p in alp_sources()}
+    if report.get("sources_sha256") != expected:
+        raise ValueError("Source changed since the AreaList Pro adapter was built")
+    for relative, digest in report["package_sha256"].items():
+        if sha(package / relative) != digest:
+            raise ValueError(f"AreaList Pro adapter changed since build: {relative}")
+    verify_alp_package(package)
+    return package
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sign", help="Developer ID Application identity; requires --keychain and --notary-profile")
     parser.add_argument("--keychain", type=Path)
     parser.add_argument("--notary-profile")
+    parser.add_argument("--require-area-list", action="store_true",
+                        help="Fail unless the AreaList Pro adapter was built for this source (python3 build_component.py ... --area-list)")
     args = parser.parse_args()
     if any([args.sign, args.keychain, args.notary_profile]) and not all([args.sign, args.keychain, args.notary_profile]):
         parser.error("Signing requires all three signing options")
     version, plugin, component = verify_inputs()
+    area_list = verify_alp(version)
+    if args.require_area_list and area_list is None:
+        parser.error("No AreaList Pro adapter for this source: build it with build_component.py --area-list on a Mac with AreaList Pro")
     identity = signing_identity(args.keychain, args.sign) if args.sign else None
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
@@ -133,6 +160,8 @@ def main():
         kit.mkdir()
         shutil.copytree(plugin, kit / "Plugins/AccessibilityBridge.bundle")
         shutil.copytree(component, kit / "Components/AccessibilityBridge.4dbase")
+        if area_list:
+            shutil.copytree(area_list, kit / "Components/AccessibilityBridge_ALP.4dbase")
         copy_source_folders(kit, ["host", "skills", "validation", "tests/native-messages"])
         for name in ["install_host_methods.py", "inspect_ax.py", "inventory_forms.py", "LICENSE", "VERSION"]:
             shutil.copy2(ROOT / name, kit / name)
@@ -147,6 +176,7 @@ def main():
             "Read `skills/4d-accessibility/references/STATUS.md` for supported form families, tested platforms and known limits.\n\n"
             "1. Close the entire 4D host. Copy the included `Plugins/AccessibilityBridge.bundle` and "
             "`Components/AccessibilityBridge.4dbase` beside your application's `Project` folder.\n"
+            + ("   For AreaList Pro areas, also copy `Components/AccessibilityBridge_ALP.4dbase`. It needs the AreaList Pro plugin, which is not included.\n" if area_list else "") +
             "2. Run `python3 install_host_methods.py --project-dir /path/to/MyApp/Project --form Customer --dry-run`, then repeat without `--dry-run`. Add `--area-list` for AreaList Pro. "
             "Use the same `--compiler-method` as earlier installations.\n"
             "3. Reopen 4D and follow `skills/4d-accessibility/references/AREA-INTEGRATION.md` for optional central configuration and live validation. Existing form methods need no startup/shutdown hooks.\n\n"
@@ -155,7 +185,10 @@ def main():
         source_ref = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         portable_document_links(kit, source_ref)
         if args.sign:
-            for path in [kit / "Components/AccessibilityBridge.4dbase/Libraries/lib4d-arm64.dylib", kit / "Plugins/AccessibilityBridge.bundle"]:
+            signed = [kit / "Components/AccessibilityBridge.4dbase/Libraries/lib4d-arm64.dylib", kit / "Plugins/AccessibilityBridge.bundle"]
+            if area_list:
+                signed.append(kit / "Components/AccessibilityBridge_ALP.4dbase/Libraries/lib4d-arm64.dylib")
+            for path in signed:
                 run("codesign", "--force", "--timestamp", "--options", "runtime", "--keychain", args.keychain, "--sign", identity, path)
                 run("codesign", "--verify", "--strict", path)
         manifest = {
@@ -167,8 +200,17 @@ def main():
         full = dist / f"4d-accessibility-{version}-macos.zip"
         component_zip = dist / "4d-accessibility.zip"
         archive(kit, full)
-        archive(kit / "Components", component_zip)
+        # 4D's Dependency Manager takes this file as one component: only the bridge's own.
+        with tempfile.TemporaryDirectory(prefix="component-", dir=BUILD) as only:
+            shutil.copytree(kit / "Components/AccessibilityBridge.4dbase", Path(only) / "AccessibilityBridge.4dbase")
+            archive(Path(only), component_zip)
         outputs = [full, component_zip]
+        if area_list:
+            area_list_zip = dist / f"4d-accessibility-area-list-{version}-macos.zip"
+            with tempfile.TemporaryDirectory(prefix="area-list-", dir=BUILD) as only:
+                shutil.copytree(kit / "Components/AccessibilityBridge_ALP.4dbase", Path(only) / "AccessibilityBridge_ALP.4dbase")
+                archive(Path(only), area_list_zip)
+            outputs.append(area_list_zip)
         if args.sign:
             dmg = dist / f"4d-accessibility-{version}-macos.dmg"
             run("hdiutil", "create", "-ov", "-format", "UDZO", "-volname", "4D Accessibility", "-srcfolder", kit, dmg)
@@ -177,7 +219,7 @@ def main():
             # A slow notary queue can take longer than a single default wait.
             notary = ["--keychain-profile", args.notary_profile, "--keychain", str(args.keychain), "--output-format", "json"]
             submissions = {}
-            for path in [full, component_zip, dmg]:
+            for path in [*outputs, dmg]:
                 result = subprocess.run(["xcrun", "notarytool", "submit", str(path), *notary], capture_output=True, text=True)
                 if result.returncode:
                     raise RuntimeError(f"Notarization submission failed for {path.name}: {result.stdout.strip()} {result.stderr.strip()}")

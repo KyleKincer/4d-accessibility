@@ -277,6 +277,42 @@ int main(void) {
         Check(AXBValidateGrid(badGeometry) != nil, "layout coordinates reject booleans");
         badGeometry = Copy(geometry); badGeometry[@"layout"][@"rows"][0][0] = @1000000001;
         Check(AXBValidateGrid(badGeometry) != nil, "logical geometry retains a finite size bound");
+        // Rows of one height: two numbers describe every row, however many there are.
+        NSMutableDictionary *uniform = Copy(geometry);
+        uniform[@"layout"] = [@{@"uniformRows": @[@(-2000), @18], @"columns": columnExtents} mutableCopy];
+        Check(AXBValidateGrid(uniform) == nil, "uniform rows describe every logical row with one origin and height");
+        badGeometry = Copy(uniform); badGeometry[@"layout"][@"rows"] = geometry[@"layout"][@"rows"];
+        Check(AXBValidateGrid(badGeometry) != nil, "uniform rows cannot also list rows");
+        badGeometry = Copy(uniform); badGeometry[@"layout"][@"uniformRows"] = @[@0, @0];
+        Check(AXBValidateGrid(badGeometry) != nil, "uniform rows need a positive height");
+        badGeometry = Copy(uniform); badGeometry[@"layout"][@"uniformRows"] = @[@0];
+        Check(AXBValidateGrid(badGeometry) != nil, "uniform rows are exactly an origin and a height");
+        badGeometry = Copy(uniform); badGeometry[@"layout"][@"uniformRows"] = @[@0, @YES];
+        Check(AXBValidateGrid(badGeometry) != nil, "uniform rows reject booleans");
+        badGeometry = Copy(uniform); badGeometry[@"layout"][@"uniformRows"] = @[@999999000, @1000];
+        Check(AXBValidateGrid(badGeometry) != nil, "uniform rows keep the last row within the coordinate bound");
+        {
+            NSMutableDictionary *compact = Copy(Descriptor(2)); [compact removeObjectForKey:@"rows"]; compact[@"rowCount"] = @2000;
+            [compact removeObjectForKey:@"visible"]; [compact removeObjectForKey:@"selected"]; [compact removeObjectForKey:@"frames"];
+            compact[@"selected"] = @[@"1500"]; compact[@"visible"] = @[];
+            NSDictionary *envelope = @{@"snapshot": @{@"nodes": @[@{@"id": @"grid", @"grid": compact}], @"changed": @[@{@"id": @"grid", @"grid": compact}]}};
+            NSDictionary *expanded = AXBExpandGridRows(envelope);
+            NSArray *rows = expanded[@"snapshot"][@"nodes"][0][@"grid"][@"rows"];
+            Check(rows.count == 2000 && [rows[0] isEqual:@"1"] && [rows[1999] isEqual:@"2000"] && !expanded[@"snapshot"][@"nodes"][0][@"grid"][@"rowCount"],
+                  "a positional row count expands to the keys 1 to N");
+            Check(AXBValidateGrid(expanded[@"snapshot"][@"nodes"][0][@"grid"]) == nil, "an expanded positional grid validates");
+            Check(expanded[@"snapshot"][@"changed"][0][@"grid"][@"rows"] == rows, "changed nodes expand too, sharing one key array per count");
+            Check(AXBValidateGrid(compact) != nil, "an unexpanded row count is rejected");
+            NSMutableDictionary *both = Copy(compact); both[@"rows"] = @[@"1"];
+            Check(AXBExpandGridRows(@{@"snapshot": @{@"nodes": @[@{@"id": @"g", @"grid": both}]}})[@"snapshot"][@"nodes"][0][@"grid"][@"rowCount"] != nil, "a row count beside explicit rows is left to be rejected");
+            NSMutableDictionary *negative = Copy(compact); negative[@"rowCount"] = @(-1);
+            Check(AXBValidateGrid(AXBExpandGridRows(@{@"snapshot": @{@"nodes": @[@{@"id": @"g", @"grid": negative}]}})[@"snapshot"][@"nodes"][0][@"grid"]) != nil, "a negative row count is rejected");
+            Check(AXBExpandGridRows(@{@"snapshot": @{@"unchanged": @YES}}) != nil, "an envelope without nodes passes through");
+            NSMutableDictionary *huge = Copy(compact); huge[@"rowCount"] = @600000;
+            NSDictionary *twice = AXBExpandGridRows(@{@"snapshot": @{@"nodes": @[@{@"id": @"a", @"grid": huge}, @{@"id": @"b", @"grid": huge}]}});
+            Check(twice[@"snapshot"][@"nodes"][0][@"grid"][@"rows"] && twice[@"snapshot"][@"nodes"][1][@"grid"][@"rowCount"] &&
+                  AXBValidateGrid(twice[@"snapshot"][@"nodes"][1][@"grid"]) != nil, "expanded rows are bounded across an envelope's nodes");
+        }
         AXBSession *session = [[AXBSession alloc] initWithIdentifier:@"grid-test" windowID:1];
         NSDictionary *snapshot = Snapshot(descriptor, 1);
         Check([[session exchange:@{@"snapshot": snapshot} now:0][@"ok"] boolValue], "50,000 logical rows fit independently of the ordinary node budget");

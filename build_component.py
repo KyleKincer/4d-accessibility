@@ -171,6 +171,22 @@ def prepare_fixture():
     print(f"Prepared disposable fixture: {FIXTURE}")
 
 
+def alp_plugin_candidates():
+    """Where a Mac keeps AreaList Pro: AXB_ALP_PLUGIN, or this repository's ignored fixture plugins.
+    The plugin is licensed and never enters this repository or a release."""
+    found = [Path(os.environ["AXB_ALP_PLUGIN"]).expanduser()] if os.environ.get("AXB_ALP_PLUGIN") else []
+    return found + [ROOT / "fixture/Plugins/ALP.bundle"]
+
+
+def find_alp_plugin():
+    return next((p.resolve() for p in alp_plugin_candidates() if p.is_dir()), None)
+
+
+def alp_sources():
+    """Every input of the AreaList Pro adapter, so a build can be matched to a checkout."""
+    return [ROOT / f"host/Methods/{name}.4dm" for name in ALP_CORE] + [ROOT / "host/Methods/Compiler_AXB.4dm", ROOT / "VERSION"]
+
+
 def build_alp_component(executable, info, alp_plugin, version, timeout):
     if not alp_plugin.is_dir():
         raise RuntimeError(f"AreaList Pro plugin not found: {alp_plugin}")
@@ -180,10 +196,9 @@ def build_alp_component(executable, info, alp_plugin, version, timeout):
         matrix = stage / "matrix"
         project = project_at(matrix, "AccessibilityBridge_ALP")
         methods = matrix / "Project/Sources/Methods"
-        source_hashes = {}
+        source_hashes = {str(p.relative_to(ROOT)): sha(p) for p in alp_sources()}
         for name in ALP_CORE:
             src = ROOT / f"host/Methods/{name}.4dm"
-            source_hashes[f"host/Methods/{name}.4dm"] = sha(src)
             text = src.read_text()
             if name in ALP_PUBLIC:
                 text = '//%attributes = {"shared":true}\n' + text
@@ -236,7 +251,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--prepare-fixture", action="store_true")
     parser.add_argument("--area-list", action="store_true", help="Also build optional AccessibilityBridge_ALP.4dbase")
-    parser.add_argument("--alp-plugin", type=Path, help="Path to AreaList Pro plugin bundle for --area-list")
+    parser.add_argument("--alp-plugin", type=Path, help="AreaList Pro plugin bundle for --area-list; found automatically on a Mac that has one")
     args = parser.parse_args()
     if args.timeout < 1:
         raise SystemExit("timeout must be positive")
@@ -331,7 +346,10 @@ def main():
     REPORT.write_text(json.dumps(report, indent=2) + "\n")
     print(f"PASS: compiled component packaged for ARM and Intel: {PACKAGE}")
     if args.area_list:
-        alp_plugin = (args.alp_plugin or (ROOT / "fixture/Plugins/ALP.bundle")).resolve()
+        alp_plugin = args.alp_plugin.resolve() if args.alp_plugin else find_alp_plugin()
+        if alp_plugin is None:
+            raise RuntimeError("AreaList Pro plugin not found; pass --alp-plugin or set AXB_ALP_PLUGIN. Looked in: "
+                               + ", ".join(str(p) for p in alp_plugin_candidates()))
         build_alp_component(executable, info, alp_plugin, version, args.timeout)
     if args.prepare_fixture:
         prepare_fixture()

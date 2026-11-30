@@ -3,6 +3,10 @@
 // Logical order and expensive cell values have independent lifetimes. All
 // methods are thread-safe and use cached data only; none enter 4D or AppKit.
 NSString *AXBValidateGrid(id descriptor);
+// A host may send a grid whose rows are the positional keys "1" to N as rowCount: N, instead of
+// every key. Expands those grids in an envelope's nodes (snapshot.nodes and snapshot.changed) to
+// the full rows; the keys for one count are built once and shared. Anything else is unchanged.
+id AXBExpandGridRows(id envelope);
 NSString *AXBValidateGridChange(NSDictionary *previous, NSDictionary *next);
 NSString *AXBValidateGridPage(id page);
 NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *descriptor);

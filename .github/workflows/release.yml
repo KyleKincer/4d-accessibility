@@ -30,6 +30,10 @@ jobs:
           match = re.fullmatch(r'v(\d+\.\d+\.\d+)(?:-[a-zA-Z0-9][a-zA-Z0-9.-]*)?', tag)
           assert match and match[1] == pathlib.Path('VERSION').read_text().strip(), 'Tag must match VERSION'
           PY
+      - name: Require a passing performance receipt for this source
+        # measure_cost.py --check --receipt runs on a maintainer's Mac with licensed 4D; this
+        # only checks its receipt names this exact source and budget, before any signing.
+        run: python3 ci/perf_gate.py verify
       - name: Prepare signing credentials
         env:
           APPLE_DEVELOPER_ID_CERTIFICATE: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE }}
@@ -54,11 +58,18 @@ jobs:
           python3 ci/download_tool4d.py
           python3 build_component.py --tool4d build/toolchain/tool4d.app
           python3 test_form_focus.py --tool4d build/toolchain/tool4d.app
+      - name: Fetch the AreaList Pro adapter built for this source on a Mac with AreaList Pro
+        # It compiles only against the licensed AreaList Pro plugin, which this runner lacks.
+        # ci/release.py builds it on a maintainer's Mac and attaches it to a draft for this tag.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 ci/area_list_input.py fetch --tag "$RELEASE_TAG"
       - name: Package, sign and notarize
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
-          python3 package_release.py --sign "$APPLE_SIGNING_IDENTITY" --keychain "$RUNNER_TEMP/accessibility-release.keychain-db" --notary-profile accessibility-release
+          python3 package_release.py --require-area-list --sign "$APPLE_SIGNING_IDENTITY" --keychain "$RUNNER_TEMP/accessibility-release.keychain-db" --notary-profile accessibility-release
           python3 test_release_package.py
       - name: Prepare signed draft for live download validation
         env:
@@ -75,6 +86,11 @@ jobs:
               args.append('--prerelease')
           subprocess.run(args + [str(p) for p in sorted(pathlib.Path('dist').iterdir()) if p.is_file()], check=True)
           PY
+      - name: Remove the AreaList Pro input draft, now that the signed draft holds every download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 ci/area_list_input.py remove --tag "$RELEASE_TAG"
       - name: Remove signing credentials
         if: always()
         run: python3 ci/signing_keychain.py cleanup

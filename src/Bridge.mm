@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import "Bridge.h"
 #import "Session.h"
+#import "Grid.h"
 #import "BridgePrivate.h"
 #import "Identifiers.h"
 #include "Limits.h"
@@ -224,20 +225,25 @@ static BOOL AXBParked(NSDictionary *data, AXBWindowView *view) {
 - (NSArray *)accessibilityLinkedUIElements {
     if ([self.data[@"combo"] boolValue]) return self.isAccessibilityExpanded ? @[self.owner.comboList] : @[];
     NSMutableArray *linked = [NSMutableArray new];
+    NSArray *identifiers = self.data[@"linked"];
+    if (!identifiers.count) return linked;
     NSMutableDictionary *byID = [NSMutableDictionary new];
-    for (AXBNode *node in self.owner.nodes) if (node.isAccessibilityElement) byID[node.data[@"id"]] = node;
-    for (NSString *identifier in self.data[@"linked"])
+    for (AXBNode *node in self.owner.nodes) if (node.isAccessibilityElement && node.data[@"id"]) byID[node.data[@"id"]] = node;
+    for (NSString *identifier in identifiers)
         if (byID[identifier]) [linked addObject:byID[identifier]];
     return linked;
 }
 - (id)accessibilityTitleUIElement {
-    for (AXBNode *node in self.owner.nodes) if ([node.data[@"id"] isEqual:self.data[@"labelledBy"]]) return node;
+    NSString *label = self.data[@"labelledBy"];
+    if (!label) return nil;
+    for (AXBNode *node in self.owner.nodes) if ([node.data[@"id"] isEqual:label]) return node;
     return nil;
 }
 - (BOOL)isAccessibilityFocused { return self.live && [self.data[@"focused"] boolValue] && self.owner.window.isKeyWindow; }
 - (void)setAccessibilityFocused:(BOOL)focused { if (focused) (void)[self queue:@"focus" value:@YES]; }
 - (id)accessibilityParent {
-    if (self.data[@"parent"]) for (AXBNode *node in self.owner.nodes) if ([node.data[@"id"] isEqual:self.data[@"parent"]]) return node;
+    NSString *parent = self.data[@"parent"];
+    if (parent) for (AXBNode *node in self.owner.nodes) if ([node.data[@"id"] isEqual:parent]) return node;
     return self.owner.rootContainer ?: self.owner.element;
 }
 - (NSArray *)accessibilityChildren {
@@ -249,7 +255,10 @@ static BOOL AXBParked(NSDictionary *data, AXBWindowView *view) {
         return self.isAccessibilityExpanded && popup ? @[self.comboButton, popup] : @[self.comboButton];
     }
     NSMutableArray *children = [NSMutableArray new];
-    for (AXBNode *node in self.owner.nodes) if (node.isAccessibilityElement && [node.data[@"parent"] isEqual:self.data[@"id"]]) [children addObject:node];
+    // Read this node's id once: a subclass can compute its data on each read.
+    NSString *identifier = self.data[@"id"];
+    if (!identifier) return @[];
+    for (AXBNode *node in self.owner.nodes) if (node.isAccessibilityElement && [node.data[@"parent"] isEqual:identifier]) [children addObject:node];
     return ExposedAll(children);
 }
 - (id)accessibilityTopLevelUIElement { return self.owner.window; }
@@ -1528,6 +1537,7 @@ NSString *AXBExchange(NSInteger windowID, NSInteger processID, void *nativeWindo
     id envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     NSUInteger repairs = 0;
     envelope = AXBRepairEnvelope(envelope, &repairs);
+    envelope = AXBExpandGridRows(envelope);
     // A description that found its form unchanged, or changed in a few nodes, sends only those.
     BOOL brief = AXBEnvelopeIsBrief(envelope);
     NSString *error = brief ? nil : AXBValidateEnvelope(envelope);

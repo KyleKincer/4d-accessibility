@@ -28,6 +28,9 @@ jobs:
       - name: Check repository and installer
         run: |
           python3 ci/check_repository.py
+          python3 tests/test_grid_scaling.py
+          python3 tests/test_perf_gate.py
+          python3 ci/perf_gate.py status
           python3 ci/release_notes.py --tag "v$(cat VERSION)" --output "$RUNNER_TEMP/release-notes.md"
           python3 test_install_host_methods.py
           python3 test_signing_keychain.py
@@ -52,6 +55,8 @@ jobs:
           python3 test_appium_list_fixture.py --help
           python3 prepare_alp_subforms.py --help
           python3 measure_cost.py --help
+          python3 test_large_auto_grids.py --help
+          python3 ci/release.py --help
           python3 test_activation_fixture.py --help
           python3 test_first_click_fixture.py --help
           python3 test_archived_project_fixture.py --help
@@ -101,6 +106,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Require a passing performance receipt for this source
+        run: python3 ci/perf_gate.py verify
       - name: Prepare tested development kit as a draft prerelease
         env:
           GH_TOKEN: ${{ github.token }}

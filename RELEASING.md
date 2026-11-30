@@ -4,6 +4,24 @@ CI builds the native plugin and component from the same checkout. A passing buil
 
 The signed release workflow runs on `vMAJOR.MINOR.PATCH` or prerelease tags such as `v0.19.5-rc.1`. The numeric portion must match `VERSION`. Keep the plug-in manifest ID consistent with its host lookup and check for a conflicting ID in each target application's other plug-ins. [4D's plug-in SDK](https://github.com/4d/4D-Plugin-SDK/blob/master/4D%20Plugin%20Wizard/Readme.md#manifestjson) defines the numeric manifest ID but does not describe an external registration step. No registration process was identified; a previous release gate requiring one has been removed. Coverage remains defined by [status](skills/4d-accessibility/references/STATUS.md), independently of signing.
 
+## Performance gate
+
+A release must not cost an application more than the last one. `performance-budget.json` sets the limits, and `measure_cost.py --check` measures against them, on the drop-in install while dormant, and on the drop-in and area installs once an accessibility client has read the window whole: idle and scrolling CPU, pauses over 100 ms and the longest one, memory, how long the window takes to read whole, attribute-read and AXPress latency, how long an off-screen grid cell takes to show its value, and that the 2,000-row list box is still a full grid. Each limit is judged on the median of three runs.
+
+The benchmark needs a licensed graphical 4D, which no CI runner here has, so it runs on a maintainer's Mac, or any Mac with 4D, at no CI cost. It writes a receipt, `validation/performance-receipt.json`, holding the hash of every file that can change the bridge's cost (`src/`, `host/`, `vendor/`, the build and install scripts, `measure_cost.py` and the budget) and its results:
+
+```sh
+python3 build.py && python3 build_component.py --tool4d build/toolchain/tool4d.app
+python3 measure_cost.py --server "/Applications/4D/4D Server.app" --check --receipt   # about 40 minutes
+git add validation/performance-receipt.json && git commit -m "Performance receipt"
+```
+
+`python3 ci/release.py` then tags the release only when the tree is clean, the free checks pass and the receipt matches the source being tagged; `--push` pushes the tag. `ci/hooks/pre-push` refuses a pushed release tag the same way: enable it once per clone with `git config core.hooksPath ci/hooks`. The signed release workflow and the preview job also run `ci/perf_gate.py verify` before anything else, which reads the receipt in seconds and runs no benchmark. Editing documentation, notes or tests keeps a receipt; editing source, the benchmark or the budget voids it.
+
+Two checks run on every pull request in the existing CI job, without 4D: `tests/test_grid_scaling.py` reads the grid host methods and fails on the patterns that made 0.42.0 slow (per-row 4D commands or allocations while describing a list box, a fixed number of page reads per poll, a lowered automatic-grid row limit), and `tests/test_perf_gate.py` checks the budget's coverage and the receipt logic. `test_large_auto_grids.py` checks on a Mac, with 4D, that large unconfigured list boxes stay complete grids: rows, off-screen values, selection, AXPress, reveal, in-place sorting and hidden rows, each within 3 seconds.
+
+Raise a limit only with a measured reason, stated in the release notes.
+
 ## Development release candidates
 
 Run the **Build and test** workflow on `main` with `preview_tag` set to `vVERSION-rc.N`. It builds and checks the kit, verifies the artifact checksums, then prepares a draft GitHub prerelease. Leaving the input empty runs checks only. This path cannot publish a stable tag or mark a release as latest.
@@ -48,7 +66,7 @@ Download the draft's kit, verify its manifest and `SHA256SUMS`, then run the sel
 
 ## Before tagging
 
-Run the documented tests and update support/validation records for the exact source and package hashes. Compile and test the generated host helpers in a real host. Verify ordinary forms, complex grids, repeated/generated children, native interoperability, editing and required assistive technologies in each claimed execution mode. Validate a download in a clean host, including restart and optional-package absence. Client/server delivery needs its own test.
+Write a passing performance receipt for the source you will tag, as above. Run the documented tests and update support/validation records for the exact source and package hashes. Compile and test the generated host helpers in a real host. Verify ordinary forms, complex grids, repeated/generated children, native interoperability, editing and required assistive technologies in each claimed execution mode. Validate a download in a clean host, including restart and optional-package absence. Client/server delivery needs its own test.
 
 The version is maintained in `VERSION`; CI does not modify source or manufacture version bumps. Never replace assets of an existing release. Correct the source and publish a new version.
 

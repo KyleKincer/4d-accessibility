@@ -6,7 +6,9 @@ var $count; $row; $flags; $level; $visibleIndex : Integer
 var $keys; $selection; $control : Pointer
 var $source; $selected; $item; $value; $meta : Variant
 var $dataClass; $attribute; $sourceStore; $selectedStore : Object
-var $rawKeys; $selectedKeys; $selectedTextKeys : Collection
+var $rawKeys; $selectedKeys; $identities : Collection
+var $primaryKey; $selectedText : Text
+var $selectedRows : Collection
 var $hierarchical; $entity; $positional; $hidden : Boolean
 $binding:=New object("ok"; False; "message"; "Unsupported list box binding"; "keys"; New collection; "selected"; New collection)
 ARRAY POINTER($hierarchy; 0)
@@ -57,6 +59,11 @@ If (New collection("array"; "outline").indexOf($options.kind)>=0)
  If ($positional & Not(OB Is defined($options; "keyColumn")))
   // 1-based visible positional row keys ("1", "2", ...), skipping hidden rows.
   $visibleIndex:=0
+  If (Is nil pointer($control))
+   // No row can be hidden: the cached keys.
+   $binding.keys:=AXB_GridPositions($state; $options.kind; $count)
+   $count:=0
+  End if
   For ($row; 1; $count)
    $hidden:=False
    If (Not(Is nil pointer($control)))
@@ -134,10 +141,7 @@ If ($entity)
    $key:=$sourceStore.connection.hostname
   End if
   $binding.identity:=JSON Stringify(New collection("entity"; "positional"; $dataClass.getInfo().name; $sourceStore.type; $sourceStore.localID; $key))
-  $rawKeys:=New collection
-  For ($row; 1; $count)
-   $rawKeys.push(String($row))
-  End for
+  $rawKeys:=AXB_GridPositions($state; $options.kind; $count)
   $binding.dataClass:=$dataClass
   $binding.positionalKeys:=True
  Else
@@ -164,11 +168,7 @@ Else
   $property:=""
   $binding.identity:="collection:positional"
   $binding.positionalKeys:=True
-  $rawKeys:=New collection
-  $binding.itemsByKey:=New object
-  For ($row; 1; $count)
-   $rawKeys.push(String($row))
-  End for
+  $rawKeys:=AXB_GridPositions($state; $options.kind; $count)
  Else
   $property:=$options.keyProperty
   $binding.identity:="collection:"+$property
@@ -234,106 +234,151 @@ Else
   End if
  End if
 End if
- If ($entity)
-  If ($selected=Null)
-   $selected:=$dataClass.newSelection()
+If ($entity)
+ If ($selected=Null)
+  $selected:=$dataClass.newSelection()
+ End if
+ If ((Value type($selected)#Is object) || Not(OB Instance of($selected; 4D.EntitySelection)))
+  return
+ End if
+ $selectedStore:=$selected.getDataClass().getDataStore().getInfo()
+ If ((Compare strings($sourceStore.type; $selectedStore.type; sk char codes)#0) | (Compare strings($sourceStore.localID; $selectedStore.localID; sk char codes)#0) | (Compare strings($dataClass.getInfo().name; $selected.getDataClass().getInfo().name; sk char codes)#0))
+  return
+ End if
+ If (($sourceStore.type="4D Server") && (Compare strings($sourceStore.connection.hostname; $selectedStore.connection.hostname; sk char codes)#0))
+  return
+ End if
+ // Compare identities, never entities: extracting one attribute loads no entity per row.
+ If ($binding.positionalKeys=True)
+  $primaryKey:=$dataClass.getInfo().primaryKey
+  $selectedKeys:=$selected.extract($primaryKey; ck keep null)
+  $identities:=New collection
+  If ($selectedKeys.length>0)
+   $identities:=$source.extract($primaryKey; ck keep null)
   End if
-  If ((Value type($selected)#Is object) || Not(OB Instance of($selected; 4D.EntitySelection)))
-   return
-  End if
-  $selectedStore:=$selected.getDataClass().getDataStore().getInfo()
-  If ((Compare strings($sourceStore.type; $selectedStore.type; sk char codes)#0) | (Compare strings($sourceStore.localID; $selectedStore.localID; sk char codes)#0) | (Compare strings($dataClass.getInfo().name; $selected.getDataClass().getInfo().name; sk char codes)#0))
-   return
-  End if
-  If (($sourceStore.type="4D Server") && (Compare strings($sourceStore.connection.hostname; $selectedStore.connection.hostname; sk char codes)#0))
-   return
-  End if
-  If ($binding.positionalKeys=True)
-   $selectedKeys:=$selected.extract($dataClass.getInfo().primaryKey; ck keep null)
-  Else
-   $selectedKeys:=$selected.extract($property; ck keep null)
-  End if
-  $selectedTextKeys:=New collection
-  For each ($value; $selectedKeys)
-   If (Value type($value)=Is text)
-    $selectedTextKeys.push($value)
-   End if
-  End for each
  Else
-  If ($selected=Null)
-   $selected:=New collection
+  $selectedKeys:=$selected.extract($property; ck keep null)
+  $identities:=$rawKeys
+ End if
+Else
+ If ($selected=Null)
+  $selected:=New collection
+ End if
+ If (Value type($selected)#Is collection)
+  return
+ End if
+ $selectedKeys:=$selected
+ $identities:=$source
+End if
+// Mark the selected rows from the selection, not each row against the selection: a selection
+// is usually a few rows of a large list. Objects match by reference, as indexOf compares them;
+// text identities by character codes, not 4D's case- and accent-insensitive comparison.
+$selectedRows:=New collection
+For each ($value; $selectedKeys)
+ $row:=$identities.indexOf($value)
+ While ($row>=0)
+  // indexOf compares text without case and with @ as a wildcard: confirm each text match exactly.
+  If (Value type($value)=Is text)
+   If (Value type($identities[$row])=Is text)
+    If (Compare strings($identities[$row]; $value; sk char codes)=0)
+     $selectedRows.push($row)
+    End if
+   End if
+  Else
+   $selectedRows.push($row)
   End if
-  If (Value type($selected)#Is collection)
-   return
+  $row:=$identities.indexOf($value; $row+1)
+ End while
+End for each
+// The flags stay the same collection while the selection and count do: nothing per row to
+// allocate or free on a scroll. Callers only read them.
+$selectedText:=String($count)+":"+JSON Stringify($selectedRows.orderBy())
+If (($state.selectedFlags#Null) && ($state.selectedText=$selectedText))
+ $binding.selected:=$state.selectedFlags
+Else
+ $binding.selected:=New collection.resize($count; False)
+ For each ($row; $selectedRows)
+  $binding.selected[$row]:=True
+ End for each
+ $state.selectedFlags:=$binding.selected
+ $state.selectedText:=$selectedText
+End if
+If (($binding.positionalKeys=True) & ($metaExpression=""))
+ // Row keys are positions and no row has flags: nothing to read per row.
+ $binding.keys:=AXB_GridPositions($state; $options.kind; $count)
+ $binding.rowFlags:=Null
+ If (Not($entity))
+  // Each position's object, to notice the list reordered under the same keys. While every
+  // position holds the same object as last time, the same collection is kept.
+  $binding.items:=AXB_GridItems($state; $source)
+ End if
+ $binding.source:=$source
+ $binding.keyProperty:=$property
+ $binding.ok:=True
+ return
+End if
+For ($row; 0; $count-1)
+ $value:=$rawKeys[$row]
+ If ($binding.positionalKeys=True)
+  $key:=String($row+1)
+ Else
+  Case of
+   : (Value type($value)=Is text)
+    If ($value="")
+     return
+    End if
+    $key:="s:"+$value
+   : (New collection(Is real; Is integer; Is longint).indexOf(Value type($value))>=0)
+    If (($value#Int($value)) | ($value<(-2147483648)) | ($value>2147483647))
+     return
+    End if
+    $key:="n:"+String($value; "&xml")
+   Else
+    return
+  End case
+ End if
+ $binding.keys.push($key)
+ $flags:=0
+ If ($metaExpression#"")
+  $item:=$source[$row]
+  If ($options.meta#Null)
+   $meta:=$options.meta.call($item; New object("key"; $value; "row"; $row+1; "item"; $item))
+  Else
+   $meta:=$item[$metaProperty]
+  End if
+  If ($meta#Null)
+   If (Value type($meta)#Is object)
+    $binding.message:="Row metadata must return an object or Null"
+    return
+   End if
+   For each ($flag; New collection("disabled"; "unselectable"))
+    If (OB Is defined($meta; $flag))
+     If (($meta[$flag]#Null) & (Value type($meta[$flag])#Is Boolean))
+      $binding.message:="Row metadata "+$flag+" must be Boolean"
+      return
+     End if
+    End if
+   End for each
+   If ($meta.disabled=True)
+    $flags:=$flags+lk row is disabled
+   End if
+   If ($meta.unselectable=True)
+    $flags:=$flags+lk row is not selectable
+   End if
   End if
  End if
- For ($row; 0; $count-1)
-  $value:=$rawKeys[$row]
+ $binding.rowFlags.push($flags)
+ If (Not($entity))
   If ($binding.positionalKeys=True)
-   $key:=String($row+1)
-  Else
-   Case of
-    : (Value type($value)=Is text)
-     If ($value="")
-      return
-     End if
-     $key:="s:"+$value
-    : (New collection(Is real; Is integer; Is longint).indexOf(Value type($value))>=0)
-     If (($value#Int($value)) | ($value<(-2147483648)) | ($value>2147483647))
-      return
-     End if
-     $key:="n:"+String($value; "&xml")
-    Else
-     return
-   End case
-  End if
-  $binding.keys.push($key)
-  $flags:=0
-  If ($metaExpression#"")
-   $item:=$source[$row]
-   If ($options.meta#Null)
-    $meta:=$options.meta.call($item; New object("key"; $value; "row"; $row+1; "item"; $item))
-   Else
-    $meta:=$item[$metaProperty]
-   End if
-   If ($meta#Null)
-    If (Value type($meta)#Is object)
-     $binding.message:="Row metadata must return an object or Null"
-     return
-    End if
-    For each ($flag; New collection("disabled"; "unselectable"))
-     If (OB Is defined($meta; $flag))
-      If (($meta[$flag]#Null) & (Value type($meta[$flag])#Is Boolean))
-       $binding.message:="Row metadata "+$flag+" must be Boolean"
-       return
-      End if
-     End if
-    End for each
-    If ($meta.disabled=True)
-     $flags:=$flags+lk row is disabled
-    End if
-    If ($meta.unselectable=True)
-     $flags:=$flags+lk row is not selectable
-    End if
-   End if
-  End if
-  $binding.rowFlags.push($flags)
-  If ($entity)
-   If ($binding.positionalKeys=True)
-    $value:=$source[$row][$dataClass.getInfo().primaryKey]
-   End if
-   // Text identity uses character codes, not 4D's case/accent-insensitive
-   // collection search. Numeric primary keys have exact integer comparison.
-   If (Value type($value)=Is text)
-    $binding.selected.push(AXB_KeyIndex($selectedTextKeys; $value)>=0)
-   Else
-    $binding.selected.push($selectedKeys.indexOf($value)>=0)
+   // Positional keys: the position's object, as above.
+   If ($binding.items=Null)
+    $binding.items:=AXB_GridItems($state; $source)
    End if
   Else
    $binding.itemsByKey[$key]:=$source[$row]
-   $binding.selected.push($selected.indexOf($source[$row])>=0)
   End if
- End for
+ End if
+End for
 $binding.source:=$source
 $binding.keyProperty:=$property
 $binding.ok:=True
