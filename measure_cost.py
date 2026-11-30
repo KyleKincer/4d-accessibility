@@ -200,7 +200,8 @@ def prepare(server, variant, duration, *, name="cost", startup=STARTUP, extra_me
             ('$options.components:=New collection\n' if variant == "none" else
              f'$options.components:=New collection(File({literal(fixture / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n') +
             f'$result:=Compile project(File({literal(project)}); $options)', 120)
-    if not (result.get("success") is True and not result.get("errors")):
+    # Warnings, such as a host method overriding the component's of the same name, do not fail it.
+    if not (result.get("success") is True and not [e for e in result.get("errors") or [] if e.get("isError", True)]):
         print(json.dumps(result, indent=2))
         raise SystemExit(f"FAIL: {variant} compilation")
     return fixture, project

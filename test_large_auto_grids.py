@@ -183,8 +183,10 @@ def main():
 
         # Revealing and pressing act only while 4D is the active application, as for a person.
         activate_fixture(process, project, "AXB grids")
+        # Actions are refused while 4D is not yet the key application: wait until the cell offers one.
         far = rows.cell(0, 1949)
         far_content = (far.read("AXChildren") or [far])[0]
+        timed(lambda: None, lambda: "AXPress" in far_content.actions(), timeout=5)
         _, seconds = timed(lambda: far_content.perform("AXScrollToVisible"),
                            lambda: any(r.read("AXIndex") == 1949 for r in rows.read("AXVisibleRows") or []))
         check(seconds is not None, "AXScrollToVisible scrolls row 1,950 into view", seconds)

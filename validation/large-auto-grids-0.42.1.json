@@ -1,0 +1,125 @@
+{
+ "about": "test_large_auto_grids.py on 4D 20.8 compiled, Apple Silicon, macOS 26: a 2,000-row collection list box and a 1,500-row array list box with no grid configuration, through external AX.",
+ "dropin": {
+  "variant": "dropin",
+  "steps": {
+   "the woken window, about 11,000 elements, can be read whole within 20 s": {
+    "passed": true,
+    "seconds": 10.9
+   },
+   "both unconfigured list boxes are grids with every row: [1500, 2000]": {
+    "passed": true,
+    "seconds": null
+   },
+   "an off-screen collection cell reads its value": {
+    "passed": true,
+    "seconds": 0.0
+   },
+   "an off-screen array cell reads its value": {
+    "passed": true,
+    "seconds": 0.924
+   },
+   "AXSelectedRows selects row 1,200 in 4D (Form.picked)": {
+    "passed": true,
+    "seconds": 0.437
+   },
+   "the grid reports row 1,200 selected": {
+    "passed": true,
+    "seconds": 0.0
+   },
+   "AXPress on an array cell selects its row in 4D": {
+    "passed": true,
+    "seconds": 0.167
+   },
+   "the array grid reports the pressed row selected": {
+    "passed": true,
+    "seconds": 0.031
+   },
+   "AXScrollToVisible scrolls row 1,950 into view": {
+    "passed": true,
+    "seconds": 0.461
+   },
+   "a sort in place under the same positional keys shows the new first row": {
+    "passed": true,
+    "seconds": 0.79
+   },
+   "rows hidden through the control array leave the grid": {
+    "passed": true,
+    "seconds": 0.691
+   },
+   "grid attribute reads take 0.16 ms each": {
+    "passed": true,
+    "seconds": null
+   }
+  },
+  "wake": {
+   "wakeElements": 17523,
+   "wakeSeconds": 10.9,
+   "fullReadSeconds": 5.1,
+   "wakeReads": 3
+  },
+  "attributeReadMs": 0.16,
+  "passed": true
+ },
+ "area": {
+  "variant": "area",
+  "steps": {
+   "the woken window, about 11,000 elements, can be read whole within 20 s": {
+    "passed": true,
+    "seconds": 11.04
+   },
+   "both unconfigured list boxes are grids with every row: [1500, 2000]": {
+    "passed": true,
+    "seconds": null
+   },
+   "an off-screen collection cell reads its value": {
+    "passed": true,
+    "seconds": 0.686
+   },
+   "an off-screen array cell reads its value": {
+    "passed": true,
+    "seconds": 0.677
+   },
+   "AXSelectedRows selects row 1,200 in 4D (Form.picked)": {
+    "passed": true,
+    "seconds": 0.449
+   },
+   "the grid reports row 1,200 selected": {
+    "passed": true,
+    "seconds": 0.0
+   },
+   "AXPress on an array cell selects its row in 4D": {
+    "passed": true,
+    "seconds": 0.139
+   },
+   "the array grid reports the pressed row selected": {
+    "passed": true,
+    "seconds": 0.039
+   },
+   "AXScrollToVisible scrolls row 1,950 into view": {
+    "passed": true,
+    "seconds": 0.507
+   },
+   "a sort in place under the same positional keys shows the new first row": {
+    "passed": true,
+    "seconds": 0.711
+   },
+   "rows hidden through the control array leave the grid": {
+    "passed": true,
+    "seconds": 0.62
+   },
+   "grid attribute reads take 0.12 ms each": {
+    "passed": true,
+    "seconds": null
+   }
+  },
+  "wake": {
+   "wakeElements": 17523,
+   "wakeSeconds": 11.04,
+   "fullReadSeconds": 5.2,
+   "wakeReads": 3
+  },
+  "attributeReadMs": 0.12,
+  "passed": true
+ }
+}
