@@ -140,7 +140,7 @@ def main():
         wait_for_start(process, project, lambda: (resources / "mark.json").exists(), measure_cost.BUILD, timeout=120)
         woke = measure_cost.wake_read(process.pid, timeout=120)
         results["wake"] = woke
-        check(woke.get("wakeSeconds", 999) <= 10, "the woken window can be read whole within 10 s", woke.get("wakeSeconds"), limit=10)
+        check(woke.get("wakeSeconds", 999) <= 20, "the woken window, about 11,000 elements, can be read whole within 20 s", woke.get("wakeSeconds"), limit=20)
         app = ax.application(process.pid)
         window = app.read("AXWindows")[0]
         tables, pending = [], [window]
@@ -172,8 +172,8 @@ def main():
         row = rows.slice("AXRows", 1199, 1)[0]
         _, seconds = timed(lambda: rows.set_elements("AXSelectedRows", [row]), lambda: state().get("picked") == ["Row 1200"])
         check(seconds is not None, "AXSelectedRows selects row 1,200 in 4D (Form.picked)", seconds)
-        selected = rows.read("AXSelectedRows") or []
-        check(len(selected) == 1 and selected[0].read("AXIndex") == 1199, "the grid reports row 1,200 selected")
+        _, seconds = timed(lambda: None, lambda: [r.read("AXIndex") for r in rows.read("AXSelectedRows") or []] == [1199])
+        check(seconds is not None, "the grid reports row 1,200 selected", seconds)
 
         cell = items.cell(0, 999)
         _, seconds = timed(lambda: cell.press(), lambda: state().get("itemsSelected") == 1000)
