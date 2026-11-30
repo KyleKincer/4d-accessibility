@@ -59,18 +59,24 @@ NSDictionary *AXBGridGroupActionState(NSDictionary *descriptor, NSString *row) {
     return @{@"parent": group[@"parent"], @"level": group[@"level"], @"kind": group[@"kind"],
         @"label": group[@"label"], @"expanded": group[@"expanded"]};
 }
+// One shared array per row count, for the few counts a window's grids have at once.
+static NSMutableDictionary<NSNumber *, NSArray *> *PositionalCache;
+static NSObject *PositionalLock = [NSObject new];
 static NSArray *PositionalKeys(NSUInteger count) {
-    static NSArray *cached;
-    static NSObject *lock = [NSObject new];
-    @synchronized(lock) {
-        if (cached.count != count) {
-            NSMutableArray *keys = [NSMutableArray arrayWithCapacity:count];
-            for (NSUInteger i = 1; i <= count; i++) [keys addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
-            cached = [keys copy];
+    @synchronized(PositionalLock) {
+        if (!PositionalCache) PositionalCache = [NSMutableDictionary new];
+        NSArray *keys = PositionalCache[@(count)];
+        if (!keys) {
+            NSMutableArray *built = [NSMutableArray arrayWithCapacity:count];
+            for (NSUInteger i = 1; i <= count; i++) [built addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
+            if (PositionalCache.count >= 16) [PositionalCache removeAllObjects];
+            keys = PositionalCache[@(count)] = [built copy];
         }
-        return cached;
+        return keys;
     }
 }
+// The shared array for a count if one was built, without building one.
+static NSArray *ExistingPositionalKeys(NSUInteger count) { @synchronized(PositionalLock) { return PositionalCache[@(count)]; } }
 static id ExpandNodes(id nodes) {
     if (![nodes isKindOfClass:NSArray.class]) return nodes;
     NSMutableArray *result = nil;
@@ -109,7 +115,9 @@ NSString *AXBValidateGrid(id descriptor) {
     if (!Text(descriptor[@"generation"], 128, YES) || !Integer(descriptor[@"order"], 1)) return @"invalid grid generation or order";
     NSMutableSet *rows = [NSMutableSet new], *columns = [NSMutableSet new], *locators = [NSMutableSet new];
     if (descriptor[@"rowCount"]) return @"positional row count was not expanded";
-    if (!Keys(descriptor[@"rows"], rows)) return @"invalid grid row identities";
+    NSArray *positional = [descriptor[@"rows"] isKindOfClass:NSArray.class] && [descriptor[@"rows"] count] ? ExistingPositionalKeys([descriptor[@"rows"] count]) : nil;
+    if (positional && descriptor[@"rows"] == positional) [rows addObjectsFromArray:positional];  // built here: unique by construction
+    else if (!Keys(descriptor[@"rows"], rows)) return @"invalid grid row identities";
     NSArray *definitions = descriptor[@"columns"];
     if (![definitions isKindOfClass:NSArray.class]) return @"invalid grid columns";
     for (id column in definitions) {

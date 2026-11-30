@@ -11,8 +11,7 @@ The performance gate needs a licensed graphical 4D, so it does not run here: it 
 receipt `measure_cost.py --check --receipt` wrote on a Mac and refuses a release whose source
 changed since. The AreaList Pro adapter needs the licensed AreaList Pro plugin, which no CI
 runner has: this builds it here (the plugin is found as build_component.py finds it) and the
-signed workflow packages it, so every release carries it. Run it on your own Mac or a Stagehand
-macOS workspace; nothing here needs a GitHub runner of its own.
+signed workflow packages it, so every release carries it. Run it on your own Mac; nothing here needs a GitHub runner of its own.
 """
 import argparse
 import json

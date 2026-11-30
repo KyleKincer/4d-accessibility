@@ -8,7 +8,7 @@ The signed release workflow runs on `vMAJOR.MINOR.PATCH` or prerelease tags such
 
 A release must not cost an application more than the last one. `performance-budget.json` sets the limits, and `measure_cost.py --check` measures against them, on the drop-in install while dormant, and on the drop-in and area installs once an accessibility client has read the window whole: idle and scrolling CPU, pauses over 100 ms and the longest one, memory, how long the window takes to read whole, attribute-read and AXPress latency, how long an off-screen grid cell takes to show its value, and that the 2,000-row list box is still a full grid. Each limit is judged on the median of three runs.
 
-The benchmark needs a licensed graphical 4D, which no CI runner here has, so it runs on a maintainer's Mac, or a Stagehand macOS workspace, at no CI cost. It writes a receipt, `validation/performance-receipt.json`, holding the hash of every file that can change the bridge's cost (`src/`, `host/`, `vendor/`, the build and install scripts, `measure_cost.py` and the budget) and its results:
+The benchmark needs a licensed graphical 4D, which no CI runner here has, so it runs on a maintainer's Mac, or any Mac with 4D, at no CI cost. It writes a receipt, `validation/performance-receipt.json`, holding the hash of every file that can change the bridge's cost (`src/`, `host/`, `vendor/`, the build and install scripts, `measure_cost.py` and the budget) and its results:
 
 ```sh
 python3 build.py && python3 build_component.py --tool4d build/toolchain/tool4d.app

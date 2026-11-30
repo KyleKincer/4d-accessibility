@@ -172,10 +172,10 @@ def prepare_fixture():
 
 
 def alp_plugin_candidates():
-    """Where a Mac keeps AreaList Pro: an explicit AXB_ALP_PLUGIN, this repository's fixture, or a
-    4D workbench's plugins. The plugin is licensed and never enters this repository or a release."""
-    found = [Path(os.environ["AXB_ALP_PLUGIN"])] if os.environ.get("AXB_ALP_PLUGIN") else []
-    return found + [ROOT / "fixture/Plugins/ALP.bundle", Path("/opt/stagehand/4d/symphony/Plugins/ALP.bundle")]
+    """Where a Mac keeps AreaList Pro: AXB_ALP_PLUGIN, or this repository's ignored fixture plugins.
+    The plugin is licensed and never enters this repository or a release."""
+    found = [Path(os.environ["AXB_ALP_PLUGIN"]).expanduser()] if os.environ.get("AXB_ALP_PLUGIN") else []
+    return found + [ROOT / "fixture/Plugins/ALP.bundle"]
 
 
 def find_alp_plugin():

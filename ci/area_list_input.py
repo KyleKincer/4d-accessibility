@@ -17,6 +17,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -30,6 +31,11 @@ REPORT = "alp-component-build-report.json"
 REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "KyleKincer/4d-accessibility")
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def api(path, method="GET", data=None, accept="application/vnd.github+json", base="https://api.github.com"):
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
@@ -39,8 +45,15 @@ def api(path, method="GET", data=None, accept="application/vnd.github+json", bas
                                               "X-GitHub-Api-Version": "2022-11-28"})
     if data is not None:
         request.add_header("Content-Type", "application/zip" if base != "https://api.github.com" else "application/json")
-    with urllib.request.urlopen(request, timeout=120) as response:
-        body = response.read()
+    try:
+        # An asset download redirects to storage that refuses the token: follow it without one.
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=120) as response:
+            body = response.read()
+    except urllib.error.HTTPError as error:
+        if error.code not in (301, 302, 307) or not error.headers.get("Location"):
+            raise
+        with urllib.request.urlopen(error.headers["Location"], timeout=120) as response:
+            body = response.read()
     return json.loads(body) if accept.endswith("json") and body else body
 
 
