@@ -409,6 +409,12 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     return data;
 }
 - (BOOL)isAccessibilityElement { return self.live && self.cell.isAccessibilityElement && ![self.cell isWidget]; }
+// A cell's text has no children, links or title element. AXBNode finds those by scanning every
+// node of the form, evaluating this node's computed data at each step: about 80 ms a call on a
+// 600-control form, so a client reading a 2,000-row grid whole spent minutes in these getters.
+- (NSArray *)accessibilityChildren { return @[]; }
+- (NSArray *)accessibilityLinkedUIElements { return @[]; }
+- (id)accessibilityTitleUIElement { return nil; }
 - (BOOL)isAccessibilityEnabled { return self.cell.isAccessibilityEnabled; }
 - (id)accessibilityParent { return self.cell; }
 - (NSString *)accessibilityRole {

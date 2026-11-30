@@ -234,9 +234,16 @@ If ($view.automatic=True)
   // An action checks what covers its control in the same discovery.
   $discovered:=New object("nodes"; $description.nodes; "subforms"; $description.subforms; "unsupported"; $description.unsupported)
  End if
- $grids:=AXB_Grids($view; New object("operation"; "describe"))
- If (Not($grids.ok=True))
-  return $grids
+ If ($reading & ($request.fresh=True) & (Value type($view.gridNodes)=Is collection))
+  // The form was described earlier in this same callback, with no event since: its grids'
+  // state is current. Describing a large grid again for each page read doubled the cost.
+  $grids:=New object("ok"; True; "nodes"; $view.gridNodes; "unsupported"; New collection)
+ Else
+  $grids:=AXB_Grids($view; New object("operation"; "describe"))
+  If (Not($grids.ok=True))
+   return $grids
+  End if
+  $view.gridNodes:=$grids.nodes
  End if
  $unsupported:=New collection
  For each ($issue; $description.unsupported)

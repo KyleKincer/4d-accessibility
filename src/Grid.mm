@@ -59,10 +59,56 @@ NSDictionary *AXBGridGroupActionState(NSDictionary *descriptor, NSString *row) {
     return @{@"parent": group[@"parent"], @"level": group[@"level"], @"kind": group[@"kind"],
         @"label": group[@"label"], @"expanded": group[@"expanded"]};
 }
+static NSArray *PositionalKeys(NSUInteger count) {
+    static NSArray *cached;
+    static NSObject *lock = [NSObject new];
+    @synchronized(lock) {
+        if (cached.count != count) {
+            NSMutableArray *keys = [NSMutableArray arrayWithCapacity:count];
+            for (NSUInteger i = 1; i <= count; i++) [keys addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
+            cached = [keys copy];
+        }
+        return cached;
+    }
+}
+static id ExpandNodes(id nodes) {
+    if (![nodes isKindOfClass:NSArray.class]) return nodes;
+    NSMutableArray *result = nil;
+    NSUInteger index = 0;
+    for (id node in nodes) {
+        NSDictionary *grid = [node isKindOfClass:NSDictionary.class] ? node[@"grid"] : nil;
+        id count = [grid isKindOfClass:NSDictionary.class] ? grid[@"rowCount"] : nil;
+        // An invalid count, or one beside explicit rows, is left for validation to reject.
+        if (count && !grid[@"rows"] && Integer(count) && [count unsignedIntegerValue] <= 1000000) {
+            NSMutableDictionary *expanded = [grid mutableCopy];
+            [expanded removeObjectForKey:@"rowCount"];
+            expanded[@"rows"] = PositionalKeys([count unsignedIntegerValue]);
+            NSMutableDictionary *copy = [node mutableCopy];
+            copy[@"grid"] = [expanded copy];
+            if (!result) result = [nodes mutableCopy];
+            result[index] = [copy copy];
+        }
+        index++;
+    }
+    return result ? [result copy] : nodes;
+}
+id AXBExpandGridRows(id envelope) {
+    NSDictionary *snapshot = [envelope isKindOfClass:NSDictionary.class] ? envelope[@"snapshot"] : nil;
+    if (![snapshot isKindOfClass:NSDictionary.class]) return envelope;
+    id nodes = ExpandNodes(snapshot[@"nodes"]), changed = ExpandNodes(snapshot[@"changed"]);
+    if (nodes == snapshot[@"nodes"] && changed == snapshot[@"changed"]) return envelope;
+    NSMutableDictionary *next = [snapshot mutableCopy];
+    if (nodes) next[@"nodes"] = nodes;
+    if (changed) next[@"changed"] = changed;
+    NSMutableDictionary *result = [envelope mutableCopy];
+    result[@"snapshot"] = [next copy];
+    return [result copy];
+}
 NSString *AXBValidateGrid(id descriptor) {
     if (![descriptor isKindOfClass:NSDictionary.class]) return @"grid must be an object";
     if (!Text(descriptor[@"generation"], 128, YES) || !Integer(descriptor[@"order"], 1)) return @"invalid grid generation or order";
     NSMutableSet *rows = [NSMutableSet new], *columns = [NSMutableSet new], *locators = [NSMutableSet new];
+    if (descriptor[@"rowCount"]) return @"positional row count was not expanded";
     if (!Keys(descriptor[@"rows"], rows)) return @"invalid grid row identities";
     NSArray *definitions = descriptor[@"columns"];
     if (![definitions isKindOfClass:NSArray.class]) return @"invalid grid columns";

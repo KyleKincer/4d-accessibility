@@ -54,6 +54,10 @@ grids = code(source("AXB_Grids"))
 check(re.search(r"Not\(\$wasConfigured\) & \(\$lbRows>2000\)", grids),
       "Automatic list box grids keep their 2,000-row limit: lowering it hides 201-2,000-row list boxes")
 
+loop = grids.split("For ($position; 1; Size of array($objects))", 1)[1]
+check(loop.index("($type#Object type listbox)") < loop.index("OBJECT Get visible(*; $name)"),
+      "Grid discovery reads visibility only for objects whose type can be a grid, not for every object of the form")
+
 poll = code(source("AXB_GridPoll"))
 check(not re.search(r"For \(\$i; 1; [0-9]+\)", poll),
       "Grid page reads have no fixed number per poll: a whole-grid read must not take minutes")
@@ -63,6 +67,10 @@ check("$queries.push($entry.query)" in poll and '"requests"; $queries' in poll,
       "One grid read serves all that grid's queued pages against a single description")
 check("$token.again:=" in poll and "$context.gridQueue.length>0" in poll.split("$token.again:=")[1].splitlines()[0],
       "Pages left over ask for the next poll at once rather than waiting for the idle interval")
+
+check('"fresh"; $context.fresh=True' in poll and "$context.fresh:=True" in code(source("AXB_FormExchange")),
+      "Page reads in the callback that just described the form reuse that description")
+check("$request.fresh=True" in code(source("AXB_View")), "A fresh page read does not describe the grid again")
 
 pages = code(source("AXB_GridReadPages"))
 check("continue\n End if\n $rows:=New collection" in pages,
@@ -76,6 +84,8 @@ check("OB Is defined($known; $key)" in flat and "If (Not($positionalRows))" in f
       "Only application keys are checked for duplicates; positional keys are unique by construction")
 check("$rows:=$allKeys" in listbox and "AXB_GridPositions($state; \"index:\"" in listbox and "$binding.selected.indexOf(True; $row+1)" in listbox,
       "A positional grid with every row shown reuses its cached keys and positions and visits only selected rows")
+check("$node.grid.rowCount:=$rows.length" in listbox,
+      "A positional grid is published with its row count, not every key")
 check("AXB_GridRowLayout(" in listbox, "Row geometry comes from AXB_GridRowLayout, not one cell lookup per row")
 check('"positional"; $rows.length' in listbox,
       "A positional grid's order state is its row count, not every row key serialized on every scroll")
@@ -92,7 +102,10 @@ binding = code(source("AXB_GridBinding"))
 check(binding.count("AXB_GridPositions(") >= 3, "Positional keys come from the cache in AXB_GridPositions")
 check("$selected.indexOf($source[$row])" not in binding and "AXB_KeyIndex($selectedTextKeys" not in binding,
       "Selection is marked from the selected items, not by searching the selection once per row")
-check("New collection.resize($count; False)" in binding, "Selection flags are allocated once, natively")
+check("New collection.resize($count; False)" in binding and "$binding.selected:=$state.selectedFlags" in binding,
+      "Selection flags are allocated natively, and only when the selection changed")
+check("$source.slice(0)" not in binding and "AXB_GridItems(" in binding,
+      "Position objects are copied only when one moved, not on every description")
 fast = block(binding, 'If (($binding.positionalKeys=True) & ($metaExpression=""))')
 check(fast and "\n return" in fast and "For (" not in fast and "For each" not in fast,
       "Positional keys without row metadata return before any per-row loop")
@@ -110,10 +123,11 @@ check("OB Copy($grid)" not in geometry, "Publishing a grid copies its descriptor
 check("uniformRows" in geometry, "Publishing a grid keeps uniform rows, translated, instead of dropping them")
 
 compiler = (METHODS / "Compiler_AXBHost.4dm").read_text()
-for method in ("AXB_GridRowLayout", "AXB_GridPositions"):
+for method in ("AXB_GridRowLayout", "AXB_GridPositions", "AXB_GridItems"):
     check(f"({method};" in compiler, f"{method} is declared for compilation")
 
 native = (ROOT / "src/Grid.mm").read_text() + (ROOT / "src/GridNative.mm").read_text()
+check("AXBExpandGridRows" in (ROOT / "src/Bridge.mm").read_text(), "The plugin expands a positional row count before validating")
 check('layout[@"uniformRows"]' in native, "The plugin lays out uniform rows itself")
 check("RowBatch = 16" in native and "PageLimit = 32" in native,
       "Cell values stay paged and bounded: 16 rows per page, 32 pages cached per grid")

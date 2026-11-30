@@ -416,7 +416,7 @@ If ($state.binding#Null)
     End if
    End for each
   End if
-  If (($options.kind="collection") && ($state.binding.items#Null) && ($binding.items#Null) && Not($rebound))
+  If (($options.kind="collection") && ($state.binding.items#Null) && ($binding.items#Null) && Not($rebound) && (New collection($binding.items).indexOf($state.binding.items)#0))
    // Positional keys: the same position must still hold the same object. A sort in place
    // keeps the collection but moves its objects. indexOf from a position finds the same object
    // there at once, so an unchanged list costs one native call per row.
@@ -586,16 +586,16 @@ For ($row; $first; $frameCount)
   End if
  End if
 End for
+If ($state.compactRows=Null)
+ $reply:=AXB_Host("info"; New object)
+ $state.compactRows:=($reply.ok=True) && (Value type($reply.nativeStatus)=Is text) && (Position("; compactGridRows 1;"; $reply.nativeStatus)>0)
+End if
 $descriptor:=New object("generation"; $state.generation; "order"; $state.order; "rows"; $rows; "columns"; $columns; "selected"; $selected; "visible"; $visible; "frames"; $frames; "headers"; $headers; "disabled"; $disabled; "unselectable"; $unselectable)
 $descriptor.headerHeight:=$headerHeight
 $descriptor.uneditable:=$uneditable
 If ($columns.length>0)
  If ($rowGeometry#Null)
   If ($rowGeometry.uniform#Null)
-   If ($state.compactRows=Null)
-    $reply:=AXB_Host("info"; New object)
-    $state.compactRows:=($reply.ok=True) && (Value type($reply.nativeStatus)=Is text) && (Position("; compactGridRows 1;"; $reply.nativeStatus)>0)
-   End if
    If ($state.compactRows=True)
     // The plugin lays out rows of one height itself: two numbers in place of one pair per row.
     $descriptor.layout:=New object("uniformRows"; $rowGeometry.uniform; "columns"; $columnLayout)
@@ -647,6 +647,19 @@ If (Not($grouped) & Not(Is editing text) & (OBJECT Get name(Object with focus)=$
 End if
 $state.descriptor:=$descriptor
 $node.grid:=$descriptor
+If ($positionalRows & ($state.compactRows=True))
+ If (($rows.length=0) || (($rows[0]="1") & ($rows[$rows.length-1]=String($rows.length))))
+  // Positional rows are "1" to their count: send the count. Comparing, serializing and
+  // validating 2,000 keys on every scroll cost more than the rest of the description.
+  $node.grid:=New object
+  For each ($property; $descriptor)
+   If ($property#"rows")
+    $node.grid[$property]:=$descriptor[$property]
+   End if
+  End for each
+  $node.grid.rowCount:=$rows.length
+ End if
+End if
 $node.enabled:=OBJECT Get enabled(*; $name)
 $node.label:=$options.label
 $state.valid:=True

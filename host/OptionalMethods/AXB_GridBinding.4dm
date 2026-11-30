@@ -7,7 +7,8 @@ var $keys; $selection; $control : Pointer
 var $source; $selected; $item; $value; $meta : Variant
 var $dataClass; $attribute; $sourceStore; $selectedStore : Object
 var $rawKeys; $selectedKeys; $identities : Collection
-var $primaryKey : Text
+var $primaryKey; $selectedText : Text
+var $selectedRows : Collection
 var $hierarchical; $entity; $positional; $hidden : Boolean
 $binding:=New object("ok"; False; "message"; "Unsupported list box binding"; "keys"; New collection; "selected"; New collection)
 ARRAY POINTER($hierarchy; 0)
@@ -272,29 +273,43 @@ End if
 // Mark the selected rows from the selection, not each row against the selection: a selection
 // is usually a few rows of a large list. Objects match by reference, as indexOf compares them;
 // text identities by character codes, not 4D's case- and accent-insensitive comparison.
-$binding.selected:=New collection.resize($count; False)
+$selectedRows:=New collection
 For each ($value; $selectedKeys)
  $row:=$identities.indexOf($value)
  While ($row>=0)
   If ($entity & (Value type($value)=Is text))
    If (Value type($identities[$row])=Is text)
     If (Compare strings($identities[$row]; $value; sk char codes)=0)
-     $binding.selected[$row]:=True
+     $selectedRows.push($row)
     End if
    End if
   Else
-   $binding.selected[$row]:=True
+   $selectedRows.push($row)
   End if
   $row:=$identities.indexOf($value; $row+1)
  End while
 End for each
+// The flags stay the same collection while the selection and count do: nothing per row to
+// allocate or free on a scroll. Callers only read them.
+$selectedText:=String($count)+":"+JSON Stringify($selectedRows.orderBy())
+If (($state.selectedFlags#Null) && ($state.selectedText=$selectedText))
+ $binding.selected:=$state.selectedFlags
+Else
+ $binding.selected:=New collection.resize($count; False)
+ For each ($row; $selectedRows)
+  $binding.selected[$row]:=True
+ End for each
+ $state.selectedFlags:=$binding.selected
+ $state.selectedText:=$selectedText
+End if
 If (($binding.positionalKeys=True) & ($metaExpression=""))
  // Row keys are positions and no row has flags: nothing to read per row.
  $binding.keys:=AXB_GridPositions($state; $options.kind; $count)
  $binding.rowFlags:=Null
  If (Not($entity))
-  // Each position's object, to notice the list reordered under the same keys.
-  $binding.items:=$source.slice(0)
+  // Each position's object, to notice the list reordered under the same keys. While every
+  // position holds the same object as last time, the same collection is kept.
+  $binding.items:=AXB_GridItems($state; $source)
  End if
  $binding.source:=$source
  $binding.keyProperty:=$property
@@ -356,7 +371,7 @@ For ($row; 0; $count-1)
   If ($binding.positionalKeys=True)
    // Positional keys: the position's object, as above.
    If ($binding.items=Null)
-    $binding.items:=$source.slice(0)
+    $binding.items:=AXB_GridItems($state; $source)
    End if
   Else
    $binding.itemsByKey[$key]:=$source[$row]

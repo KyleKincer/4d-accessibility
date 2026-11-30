@@ -269,7 +269,7 @@ def wake_read(pid, timeout=120):
 
 
 def find_role(element, role, depth=0, title=None):
-    if element.read("AXRole") == role and (title is None or element.read("AXTitle") == title):
+    if element.read("AXRole") == role and (title is None or title in (element.read("AXTitle"), element.read("AXDescription"))):
         return element
     if depth > 12:
         return None

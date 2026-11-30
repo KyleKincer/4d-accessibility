@@ -38,7 +38,7 @@ While (($context.gridQueue.length>0) & ((Milliseconds-$started)<12))
  $context.gridQueue:=$remaining
  $route:=$tree.routes[$node]
  If (($route#Null) && ($route.node.grid#Null) && $route.node.visible)
-  $packet:=New object("operation"; "readGrid"; "rootView"; $context.view; "path"; $route.path; "lineage"; $route.lineage; "instance"; $route.instance; "scope"; $route.scope; "action"; New object("node"; $route.localID); "requests"; $queries; "depth"; 0)
+  $packet:=New object("operation"; "readGrid"; "rootView"; $context.view; "path"; $route.path; "lineage"; $route.lineage; "instance"; $route.instance; "scope"; $route.scope; "action"; New object("node"; $route.localID); "requests"; $queries; "depth"; 0; "fresh"; $context.fresh=True)
   $reply:=AXB_View($packet)
   If (($reply.ok=True) && ($reply.pages#Null))
    $context.gridPages:=$context.gridPages.concat($reply.pages)
