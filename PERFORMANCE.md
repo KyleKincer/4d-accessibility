@@ -96,9 +96,11 @@ Records: [0.34.1](validation/cost-0.34.1.json), [0.35.0](validation/cost-0.35.0-
 | 0.41.0, area in every form | 3.7% | 30.8% | 1 (129 ms) | 295 MB | 0.3 s (857: no grid) |
 | 0.42.0, drop-in (two runs) | 8.0% | 43.1% | 47 (244 ms) | 372 MB | 138 s (5,610) |
 | 0.42.0, area in every form (one run) | 7.1% | 40.9% | 52 (194 ms) | 335 MB | 137 s (5,610) |
-| 0.42.1, drop-in | see [the receipt](validation/performance-receipt.json) | | | | |
+| 0.42.1, drop-in | 3.6% | 33.3% | 2 (105 ms) | 341 MB | 1.9 s (5,610); whole: 4.9 s (14,618) |
+| 0.42.1, area in every form | 3.3% | 32.2% | 0 (87 ms) | 310 MB | whole: 4.8 s (14,618) |
+| 0.42.1, drop-in, dormant | 2.9% | 29.0% | 0 (54 ms) | 283 MB | — |
 
-`measure_cost.py --check` judges each release against `performance-budget.json`; [the receipt](validation/performance-receipt.json) records the numbers for the released source.
+The earlier harness stopped reading a subtree at 5,000 elements, so 0.42.0's 137 seconds read only part of the grid; 0.42.1 reads that part in 1.9 seconds, and the whole window, every row, cell and cell text of the 2,000-row grid, in 4.9. Active, an attribute read takes 0.07 ms, AXPress on a button 2 ms, and an off-screen cell shows its value 0.2–0.5 s after it is first asked for. `measure_cost.py --check` judges each release against `performance-budget.json`; [the receipt](validation/performance-receipt.json) records the runs for the released source.
 
 ## Reproduce
 
