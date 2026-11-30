@@ -372,10 +372,12 @@ def run(fixture, project, variant, wake, intel):
         while time.monotonic() < deadline:
             if (resources / "error.json").exists():
                 raise AssertionError((resources / "error.json").read_text())
+            # The last phase's end mark is soon replaced by "done", and 4D quits: either counts.
+            current = mark()
+            if current == expected or (expected == "scroll-done" and current == "done"):
+                return
             if process.poll() is not None and expected != "done":
                 raise AssertionError(f"4D exited early: {process.returncode}")
-            if mark() == expected:
-                return
             time.sleep(0.02)
         raise AssertionError(f"Timed out waiting for {expected}")
 

@@ -87,6 +87,19 @@ The small dialog opens in 40–80 ms in every variant, with no pattern between t
 
 Records: [0.34.1](validation/cost-0.34.1.json), [0.35.0](validation/cost-0.35.0-development.json), [refresh on change](validation/cost-refresh-development.json), [changed objects only](validation/cost-incremental-development.json), [in place](validation/cost-in-place-development.json), [whole descriptions, the checked backstop and changed nodes](validation/cost-backstop-development.json), [memory](validation/memory-development.json); [activation acceptance](validation/activation-development.json); [drawing observation and first clicks](validation/hooks-policy-development.json).
 
+### 0.42 active grids
+
+0.42.0 exposes every unconfigured list box of up to 2,000 rows as a full grid. On this form, once a client read the window, 0.42.0 described the 2,000-row list box row by row on every scroll. 0.42.1 keeps the full grid and describes it at a cost independent of its rows. The drop-in install is the plugin and compiled component with no host methods or areas. 4D 20.8 compiled, Apple Silicon, macOS 26, median of three runs unless noted; 0.41.0 and 0.42.0 from the previous measurement on the same kind of Mac.
+
+| | Idle CPU | Scrolling CPU | Pauses over 100 ms (longest) | Memory scrolling | Window read whole (elements) |
+| --- | --- | --- | --- | --- | --- |
+| 0.41.0, area in every form | 3.7% | 30.8% | 1 (129 ms) | 295 MB | 0.3 s (857: no grid) |
+| 0.42.0, drop-in (two runs) | 8.0% | 43.1% | 47 (244 ms) | 372 MB | 138 s (5,610) |
+| 0.42.0, area in every form (one run) | 7.1% | 40.9% | 52 (194 ms) | 335 MB | 137 s (5,610) |
+| 0.42.1, drop-in | see [the receipt](validation/performance-receipt.json) | | | | |
+
+`measure_cost.py --check` judges each release against `performance-budget.json`; [the receipt](validation/performance-receipt.json) records the numbers for the released source.
+
 ## Reproduce
 
 ```sh
@@ -94,5 +107,7 @@ python3 measure_cost.py --server /path/to/4D\ Server.app --variant none --varian
 python3 measure_cost.py --server /path/to/4D\ Server.app --variant plugin --variant area --wake
 python3 test_activation_fixture.py --server /path/to/4D\ Server.app --voiceover
 ```
+
+`--variant dropin` installs only the plugin and compiled component, as a drop-in host does. `--check` runs every mode in `performance-budget.json` three times and fails when a median is over its limit; with `--receipt` it records the result for the release gate (see [releases](RELEASING.md#performance-gate)). With `--wake`, the client reads the window until it settles and then times attribute reads, AXPress and an off-screen grid cell.
 
 `--wake` reads each window with an accessibility client first, as VoiceOver does when it enters a window. `--intel` runs 4D under Rosetta. The activation test checks that reading only a window's title and frame leaves the process dormant, that reading its contents or starting VoiceOver wakes it, and the `on` and `off` modes.

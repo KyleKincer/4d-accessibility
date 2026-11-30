@@ -1,3 +1,18 @@
+# 0.42.1, large automatic grids at 0.41 cost, and the AreaList Pro adapter in the release
+
+- **Large unconfigured list boxes stay complete grids, at 0.41.0's cost.** 0.42.0 exposed every unconfigured list box of up to 2,000 rows as a full grid, but described it by running 4D commands and building collections for every row each time the form was described, and served two page reads per poll. Once an assistive technology read a window, a 600-button form with a 2,000-row list box doubled its idle CPU, paused 47 times in 30 seconds of scrolling, and took about 137 seconds to read whole. The 2,000-row limit is unchanged: such list boxes still expose every row, their selection, AXPress, reveal and editing. Now:
+  - a positional grid reuses its row keys, positions and selection flags while they do not change, visits only selected rows, and lays out rows of one height from three measurements;
+  - the plugin receives such a grid's rows as a count, with uniform rows as an origin and a height, instead of 2,000 keys and 2,000 frames on every scroll;
+  - grid discovery asks only list boxes, subforms, hierarchical lists and plug-in areas whether they are visible, rather than every object;
+  - page reads are served together for each grid, against the description just made, up to 12 ms per poll, and answer the client on the next poll instead of after the idle interval;
+  - a grid cell's text no longer scans every node of the form for children, links and a title, which a client reading a large grid whole called thousands of times.
+
+  On the benchmark form, active: idle CPU 3.6% (0.42.0: 7.8%), scrolling 33% (43%), 1–2 pauses over 100 ms (47), the whole window read in about 2 seconds (138 s). See [performance](PERFORMANCE.md#042-active-grids).
+- **The AreaList Pro adapter is in the release.** 0.42.0's downloads left out `AccessibilityBridge_ALP.4dbase`, so AreaList Pro areas were no longer accessible in a drop-in install. The macOS kit now includes it under `Components/`, and `4d-accessibility-area-list-VERSION-macos.zip` holds it alone; `SHA256SUMS` lists both. It still needs the AreaList Pro plugin, which is not included. Building it needs that licensed plugin, so `ci/release.py` builds it on the maintainer's Mac and the signed workflow packages and signs it with the rest.
+- **A performance gate for every release.** `measure_cost.py --check` measures the dormant drop-in install and the active drop-in and area installs against `performance-budget.json` (idle and scrolling CPU, pauses, memory, how long the window takes to read whole, attribute-read, AXPress and off-screen cell latency, and that the 2,000-row list box stays a full grid) and writes a receipt for the exact source. Tagging (`ci/release.py`), the release workflow and the preview job refuse a release without a matching passing receipt. Pull requests run fast structural checks of the grid code. See [releases](RELEASING.md#performance-gate).
+
+Upgrade the plugin and compiled component together.
+
 # 0.42.0, zero-touch drop-in accessibility
 
 - **Native form metadata reader (`AXB Form metadata`).** Reads `.4DForm` definitions, `catalog.4DCatalog` table mappings, inherited forms, and `tips.json` directly from `Project/Sources/` (with live mtime invalidation) or a compiled `.4DZ` archive via zlib, removing any requirement for a generated `AXB.FormMetadata.json` build step. Handles interpreted and compiled client/server project paths and tokenized 4D expressions (`Form:C1466.*`, `This:C1470.*`, `[Table:N]Field:M`).
