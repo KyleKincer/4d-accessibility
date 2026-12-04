@@ -3,11 +3,11 @@
 #DECLARE($options : Object; $state : Object; $list : Object) -> $result : Object
 var $table : Pointer
 var $tableNumber; $row; $process; $field; $fieldType; $start : Integer
-var $selectionName; $highlight; $signature; $keyProperty; $key : Text
+var $selectionName; $highlight; $signature; $keyProperty; $key; $previousError : Text
 var $dataClass; $attribute; $pending; $latest; $column; $fieldInfo : Object
 var $records; $rawKeys; $readFields : Collection
 var $source; $value : Variant
-var $needed; $positional : Boolean
+var $needed; $positional; $copied : Boolean
 ARRAY LONGINT($recordNumbers; 0)
 $result:=New object("ok"; False; "message"; "Classic selection is loading"; "keys"; New collection; "selected"; New collection)
 $positional:=($options.positionalKeys=True)
@@ -121,7 +121,19 @@ If ($state.selectionRead=Null)
   Use ($pending)
    $pending.highlight:="<>AXB_"+Generate UUID
   End use
+  // A form can name a highlight set its code never creates. Read no
+  // selection from it rather than stopping the window's bridge.
+  $previousError:=Method called on error(ek local)
+  ON ERR CALL("AXB_WatchError"; ek local)
+  Error:=0
   COPY SET($highlight; $pending.highlight)
+  $copied:=(Error=0)
+  ON ERR CALL($previousError; ek local)
+  If (Not($copied))
+   Use ($pending)
+    $pending.highlight:=""
+   End use
+  End if
  End if
  $state.selectionRead:=$pending
  $process:=New process("AXB_SelectionRead"; 0; "AXB selection read"; $pending)
