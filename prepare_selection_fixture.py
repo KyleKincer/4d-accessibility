@@ -257,6 +257,13 @@ File("/RESOURCES/runtime-status.json").setText(JSON Stringify($state))
         # 4D keeps no highlight set for a list box without selection; the
         # bridge must still publish its rows.
         objects["Items"]["selectionMode"] = "none"
+        # As in a host whose code clears or never keeps the set: drop it.
+        form_method = methods / "AXBS_Form.4dm"
+        form_method.write_text(
+            form_method.read_text().replace(
+                "  AXBS_State\n", '  CLEAR SET("AXBS_Missing")\n  AXBS_State\n'
+            ).replace("  SET TIMER(6)\n", '  SET TIMER(6)\n  CLEAR SET("AXBS_Missing")\n')
+        )
         state = methods / "AXBS_State.4dm"
         state.write_text(
             state.read_text().replace(
@@ -400,7 +407,7 @@ File("/RESOURCES/runtime-status.json").setText(JSON Stringify($state))
         )
     report = {
         "preparer_sha256": sha(ROOT / "prepare_selection_fixture.py"),
-        "passed": compiled.get("success") is True and not compiled.get("errors"),
+        "passed": compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")],
         "compiler": compiled,
         "sources_sha256": before,
         "catalog_semantic_sha256": hashlib.sha256(

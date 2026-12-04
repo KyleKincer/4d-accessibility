@@ -1,3 +1,10 @@
+# 0.42.2, a missing highlight set no longer stops a window
+
+- **A list box whose highlight set doesn't exist no longer takes the window's accessibility down.** A classic current- or named-selection list box can name a highlight set that the host's code never creates or clears, typically one with selection mode none. 0.42.1 copied that set to read the selection, hit 4D error 39, and stopped the bridge for the whole window, logging `Form accessibility adapter stopped: {"error":"callbackError","code":39,"method":"AXB_SelectionSource",...}`, so none of the window's controls were published. The bridge now reads no selection from a missing set and publishes the window and the list box's rows as usual.
+- [Selection acceptance](prepare_selection_fixture.py) gains `--missing-highlight`, which fails on 0.42.1 ("Classic table missing") and passes now.
+
+Upgrade the plugin and compiled component together.
+
 # 0.42.1, large automatic grids at 0.41 cost, and the AreaList Pro adapter in the release
 
 - **Large unconfigured list boxes stay complete grids, at 0.41.0's cost.** 0.42.0 exposed every unconfigured list box of up to 2,000 rows as a full grid, but described it by running 4D commands and building collections for every row each time the form was described, and served two page reads per poll. Once an assistive technology read a window, a 600-button form with a 2,000-row list box doubled its idle CPU, paused 47 times in 30 seconds of scrolling, and took about 137 seconds to read whole. The 2,000-row limit is unchanged: such list boxes still expose every row, their selection, AXPress, reveal and editing. Now:
