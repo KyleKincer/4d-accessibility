@@ -2,7 +2,7 @@
 #DECLARE($state : Object; $column : Object; $row : Integer) -> $result : Object
 var $pointer : Pointer
 var $item; $request : Object
-var $value; $cursor : Variant
+var $value; $cursor; $raw : Variant
 var $issue; $part : Text
 var $parts : Collection
 var $type; $checked : Integer
@@ -30,7 +30,14 @@ If ($column.value#Null)
    $pointer:=$state.binding.keyPointer
    $request.key:=$pointer->{$row}
   Else
-   $request.item:=$state.binding.source[$row-1]
+   $raw:=AXB_GridRow($state; $row)
+   If ($raw=Null)
+    $state.valueIssues[$issue]:=$column.name
+    $result.ok:=False
+    $result.value:="Row is unavailable"
+    return
+   End if
+   $request.item:=$raw
    $request.key:=$request.item[$state.binding.keyProperty]
   End if
  End if
@@ -51,7 +58,16 @@ If (Value type($column.pointer)=Is pointer)
  $pointer:=$column.pointer
  $value:=$pointer->{$row}
 Else
- $item:=$state.binding.source[$row-1]
+ // A source row that is not an object (a scalar, or a source the binding no longer
+ // holds) is unavailable, not a retype error in front of the user.
+ $item:=AXB_GridRow($state; $row)
+ If (($item=Null) && ($column.property="value") && (Value type($state.binding.source)=Is collection) && ($row>=1) && ($row<=$state.binding.source.length))
+  // A collection of scalars renders This.value, which is the element itself.
+  $raw:=$state.binding.source[$row-1]
+  If (Value type($raw)#Is object)
+   $item:=New object("value"; $raw)
+  End if
+ End if
  If ($item=Null)
   $state.valueIssues[$issue]:=$column.name
   $result.ok:=False

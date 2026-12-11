@@ -158,6 +158,9 @@ python3 prepare_selection_fixture.py --server /path/to/4D\ Server.app
 python3 test_selection_fixture.py --run
 ```
 
+`python3 test_grid_row.py` compiles the grid value helpers and reads collection rows that are not objects, out of range or without a source, in interpreted and compiled 4D desktop; each must read "Row is unavailable" rather than raise -20007.
+
+
 Prepare a fresh fixture before every driver run: native edits deliberately persist. Add `--compiled` to the driver for compiled action tests, or `--compiled --voiceover` for spoken navigation, native selection and checkbox feedback. Add `--named` to preparation to exercise a named selection with a different order. The suite checks loaded, modified, unloaded and unsaved-new record states, distant values, native text/checkbox commits, sorting and hidden stale cells. [Integration and limitations](skills/4d-accessibility/references/GRIDS.md#use-a-classic-current-or-named-selection).
 
 `test_selection_pixels.py --server /path/to/4D\ Server.app --run` separately prepares bridge-free and integrated compiled forms and compares every window pixel. It requires Pillow and the desktop application at `/Applications/4D/4D.app`. It replaces the disposable selection fixture, so archive earlier reports first. Add `--named` for the named-selection baseline; neither comparison uses masks or tolerance.
