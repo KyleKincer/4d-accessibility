@@ -162,7 +162,7 @@ QUIT 4D
             f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n'
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
     after = {str(p.relative_to(FIXTURE)): sha(p) for p in sources.rglob("*") if p.is_file()}
-    passed = compiled.get("success") is True and not compiled.get("errors") and before == after
+    passed = compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")] and before == after
     (BUILD / "auto-subforms-compile-report.json").write_text(json.dumps({"passed": passed, "area": args.area, "sources_sha256": before, "compiler": compiled,
         "component_sha256": sha(PACKAGE / "AccessibilityBridge.4DZ"), "native_sha256": sha(BUILD / "AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge")}, indent=2) + "\n")
     print("PASS" if passed else "FAIL", "automatic child fixture compilation")

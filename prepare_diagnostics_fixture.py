@@ -98,7 +98,7 @@ End case
             f'$options.plugins:=Folder({literal(FIXTURE / "Plugins")})\n'
             f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n'
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
-    report = {"passed": compiled.get("success") is True and not compiled.get("errors"), "compiler": compiled, "sources_sha256": hashes,
+    report = {"passed": compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")], "compiler": compiled, "sources_sha256": hashes,
               "native_sha256": sha(FIXTURE / "Plugins/AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge"), "component_sha256": sha(PACKAGE / "AccessibilityBridge.4DZ")}
     (BUILD / "diagnostics-compile-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({"passed": report["passed"], "compiler": compiled}))

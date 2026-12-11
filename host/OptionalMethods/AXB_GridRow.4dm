@@ -7,19 +7,14 @@ If (($state=Null) || ($state.binding=Null))
  return
 End if
 $source:=$state.binding.source
-If (Value type($source)=Is collection)
- If (($row<1) || ($row>$source.length))
-  return
- End if
- $value:=$source[$row-1]
- If (Value type($value)=Is object)
-  $item:=$value
- End if
+// A collection, or an entity selection (an object with a length, read by index).
+If ((Value type($source)#Is collection) && ((Value type($source)#Is object) || (New collection(Is real; Is longint; Is integer).indexOf(Value type($source.length))<0)))
  return
 End if
-If ((Value type($source)=Is object) && OB Instance of($source; 4D.EntitySelection))
- If (($row<1) || ($row>$source.length))
-  return
- End if
- $item:=$source[$row-1]
+If (($row<1) || ($row>$source.length))
+ return
+End if
+$value:=$source[$row-1]
+If (Value type($value)=Is object)
+ $item:=$value
 End if

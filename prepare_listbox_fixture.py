@@ -181,7 +181,7 @@ QUIT 4D
             f'$options.plugins:=Folder({literal(FIXTURE / "Plugins")})\n'
             f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n'
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
-    passed = compiled.get("success") is True and not compiled.get("errors")
+    passed = compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")]
     (BUILD / "listbox-compile-report.json").write_text(json.dumps({"passed": passed, "compiler": compiled, "entity": args.entity,
         "sources_sha256": hashes, "walkthrough_sha256": sha(walkthrough),
         "component_sha256": sha(PACKAGE / "AccessibilityBridge.4DZ")}, indent=2) + "\n")

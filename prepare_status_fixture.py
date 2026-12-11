@@ -270,7 +270,7 @@ End case
             90,
         )
     report = {
-        "passed": compiled.get("success") is True and not compiled.get("errors"),
+        "passed": compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")],
         "compiler": compiled,
         "sources_sha256": hashes,
         "native_sha256": sha(

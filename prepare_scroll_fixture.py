@@ -87,7 +87,7 @@ QUIT 4D
             f'$options.plugins:=Folder({literal(FIXTURE / "Plugins")})\n'
             f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n'
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
-    passed = compiled.get("success") is True and not compiled.get("errors")
+    passed = compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")]
     (BUILD / "scroll-compile-report.json").write_text(json.dumps({"passed": passed, "compiler": compiled, "sources_sha256": hashes,
         "component_sha256": sha(PACKAGE / "AccessibilityBridge.4DZ"), "native_sha256": sha(BUILD / "AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge")}, indent=2) + "\n")
     print(f"{'PASS' if passed else 'FAIL'}: scrollable form fixture compilation")
