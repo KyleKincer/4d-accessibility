@@ -308,7 +308,10 @@ For ($row; 1; $count)
       $value:=$ptr->{$row}
      Else
       $item:=$items[$row-1]
-      $value:=$item[$column.property]
+      $value:=Null
+      If (Value type($item)=Is object)
+       $value:=$item[$column.property]
+      End if
       If ($entity & ($value=Null))
        $value:=""
       End if

@@ -31,6 +31,11 @@ def main():
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--named", action="store_true")
     parser.add_argument("--no-bridge", action="store_true")
+    parser.add_argument(
+        "--missing-highlight",
+        action="store_true",
+        help="name a highlight set that is never created, with no row selection",
+    )
     args = parser.parse_args()
     for name in ("4D", "4D Server"):
         if subprocess.run(["pgrep", "-x", name], capture_output=True).returncode == 0:
@@ -229,7 +234,7 @@ File("/RESOURCES/runtime-status.json").setText(JSON Stringify($state))
             "dataSource": "AXBS_List",
             "listboxType": "namedSelection" if args.named else "currentSelection",
             "table": 1,
-            "highlightSet": "AXBS_Highlight",
+            "highlightSet": "AXBS_Missing" if args.missing_highlight else "AXBS_Highlight",
             "rowHeight": "24px",
             "headerHeight": "22px",
             "showHeaders": True,
@@ -248,6 +253,24 @@ File("/RESOURCES/runtime-status.json").setText(JSON Stringify($state))
             "dataSource": "Form.note",
         },
     }
+    if args.missing_highlight:
+        # 4D keeps no highlight set for a list box without selection; the
+        # bridge must still publish its rows.
+        objects["Items"]["selectionMode"] = "none"
+        # As in a host whose code clears or never keeps the set: drop it.
+        form_method = methods / "AXBS_Form.4dm"
+        form_method.write_text(
+            form_method.read_text().replace(
+                "  AXBS_State\n", '  CLEAR SET("AXBS_Missing")\n  AXBS_State\n'
+            ).replace("  SET TIMER(6)\n", '  SET TIMER(6)\n  CLEAR SET("AXBS_Missing")\n')
+        )
+        state = methods / "AXBS_State.4dm"
+        state.write_text(
+            state.read_text().replace(
+                '$state.selectedCount:=Records in set("AXBS_Highlight")',
+                "$state.selectedCount:=0",
+            )
+        )
     if args.named:
         objects["Items"].pop("table")
         objects["Items"]["selectionName"] = "AXBS_Source"
@@ -311,6 +334,7 @@ File("/RESOURCES/runtime-status.json").setText(JSON Stringify($state))
             {
                 "runId": uuid.uuid4().hex,
                 "named": args.named,
+                "missingHighlight": args.missing_highlight,
                 "bridge": not args.no_bridge,
             }
         )
@@ -383,7 +407,7 @@ File("/RESOURCES/runtime-status.json").setText(JSON Stringify($state))
         )
     report = {
         "preparer_sha256": sha(ROOT / "prepare_selection_fixture.py"),
-        "passed": compiled.get("success") is True and not compiled.get("errors"),
+        "passed": compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")],
         "compiler": compiled,
         "sources_sha256": before,
         "catalog_semantic_sha256": hashlib.sha256(

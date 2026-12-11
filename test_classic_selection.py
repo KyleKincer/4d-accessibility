@@ -262,6 +262,7 @@ def main():
         "AXB_SelectionRead",
         "AXB_SelectionError",
         "AXB_GridValue",
+        "AXB_GridRow",
         "AXB_ControlValue",
     ):
         shutil.copy2(
@@ -269,7 +270,7 @@ def main():
         )
     (methods / "Compiler_AXBC.4dm").write_text(
         "C_OBJECT(AXBC_Snapshot; $0)\nC_OBJECT(AXB_SelectionRead; $1)\nC_OBJECT(AXB_SelectionWorkerReply)\n"
-        "C_OBJECT(AXB_GridValue; $0; $1; $2)\nC_LONGINT(AXB_GridValue; $3)\nC_TEXT(AXB_ControlValue; $0; $2)\nC_VARIANT(AXB_ControlValue; $1)\n"
+        "C_OBJECT(AXB_GridValue; $0; $1; $2)\nC_LONGINT(AXB_GridValue; $3)\nC_OBJECT(AXB_GridRow; $0; $1)\nC_LONGINT(AXB_GridRow; $2)\nC_TEXT(AXB_ControlValue; $0; $2)\nC_VARIANT(AXB_ControlValue; $1)\n"
     )
     (methods / "AXBC_Run.4dm").write_text(
         'var $result : Object\nON ERR CALL("AXBC_Error")\n'

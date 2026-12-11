@@ -80,6 +80,34 @@ $gridColumn.protected:=True
 $gridState.binding:=Null
 $gridCell:=AXB_GridValue($gridState; $gridColumn; 1)
 $checks.push($gridCell.ok & ($gridCell.value="") & Not($gridCell.editable))
+// 0.42.2: a row that is not an object, or a source the binding no longer holds,
+// reads as unavailable instead of raising -20007 (retype through a variant).
+$gridColumn:=New object("name"; "Amount"; "property"; "amount"; "format"; "###,##0.00")
+$gridState:=New object("binding"; New object("source"; New collection("plain text"; 42; Null; New object("amount"; 5))))
+For ($i; 1; 3)
+ $gridCell:=AXB_GridValue($gridState; $gridColumn; $i)
+ $checks.push(Not($gridCell.ok) & ($gridCell.value="Row is unavailable") & Not($gridCell.editable))
+End for
+$gridCell:=AXB_GridValue($gridState; $gridColumn; 4)
+$checks.push($gridCell.ok & ($gridCell.value="5.00"))
+$checks.push(OB Keys($gridState.valueIssues).length=3)
+For each ($i; New collection(0; 5; 99))
+ $gridCell:=AXB_GridValue($gridState; $gridColumn; $i)
+ $checks.push(Not($gridCell.ok) & ($gridCell.value="Row is unavailable"))
+End for each
+$gridState.binding.source:=Null
+$gridCell:=AXB_GridValue($gridState; $gridColumn; 1)
+$checks.push(Not($gridCell.ok) & ($gridCell.value="Row is unavailable"))
+$gridState.binding.source:="not a collection"
+$gridCell:=AXB_GridValue($gridState; $gridColumn; 1)
+$checks.push(Not($gridCell.ok) & ($gridCell.value="Row is unavailable"))
+$gridState:=New object("binding"; New object("source"; New collection("plain text"; 42)))
+$gridCell:=AXB_GridValue($gridState; New object("name"; "Value"; "property"; "value"); 1)
+$checks.push($gridCell.ok & ($gridCell.value="plain text"))
+$gridState:=New object("binding"; New object("source"; New collection("plain text"); "keyProperty"; "id"))
+$gridCell:=AXB_GridValue($gridState; New object("name"; "Summary"; "value"; Formula("never called")); 1)
+$checks.push(Not($gridCell.ok) & ($gridCell.value="Row is unavailable"))
+$checks.push((AXB_GridRow(Null; 1)=Null) & (AXB_GridRow(New object; 1)=Null) & (AXB_GridRow(New object("binding"; New object("source"; New collection(New object("id"; 1)))); 1).id=1))
 var $gridOptions : Object
 $gridOptions:=New object("kind"; "areaList"; "keyColumn"; 7; "keys"; ->$long; "columns"; New object("5"; New object("label"; "Visibility"; "value"; Formula("Visible")); "6"; New object("decorative"; True)))
 $checks.push(AXB_GridOptions(New object("Items"; $gridOptions)))

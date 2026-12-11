@@ -42,6 +42,10 @@ Version 0.19.7 packages the helper corrections below together with the plugin an
 
 The signed 0.19.6 draft passed 39 compiled native-grid VoiceOver checks and 37 compiled AreaList checks. Recording exposed an early checkbox-caption sample in the test; eleven repeated activations confirmed asynchronous speech, eight after an initially stale caption. The driver now observes for up to five seconds without replaying input or moving focus. [Evidence](../../../validation/checkbox-speech-observation.json). Version 0.19.7 changes packaged wording and this test, with no provider behavior change.
 
+## Grid row and highlight-set robustness in 0.42.2
+
+A collection list box row that is not an object, or a binding whose source is gone or shorter than the list box, reads "Row is unavailable" instead of raising -20007; `test_grid_row.py` passes 16 checks in interpreted and compiled 4D 20.8 desktop. A classic list box naming a highlight set the host never creates publishes its window and rows; the `--missing-highlight` selection fixture passes in both modes and fails on 0.42.1 ("Classic table missing"). Two existing fixture failures reproduce identically on 0.42.1 and remain open: `test_selection_fixture.py --run --compiled` passes only on its first run after preparation ("Expected cell value did not load: Record 0600" on reruns), and the `--collection --cell-controls` grid fixture fails "hidden identity and decorative columns stay out of readable columns".
+
 ## Area-owned integration in 0.20.0
 
 Version 0.20.0 is on `main` with development artifacts from passing CI runs; a signed release is not yet published. An installer-added area owns initial registration and captured cleanup. One optional central configuration method supplies labels and existing providers; ordinary business methods need no one-shot start/stop calls. Generated definitions use a copied area preparation without replacing their methods, events or application data. The published 0.19.7 kit retains the manual lifecycle.

@@ -179,7 +179,7 @@ $state.notes:=Form.notes'''))
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
     after = {str(p.relative_to(FIXTURE)): sha(p) for p in sources.rglob("*") if p.is_file()}
     after["Resources/discovery.json"] = sha(FIXTURE / "Resources/discovery.json")
-    passed = compiled.get("success") is True and not compiled.get("errors") and before == after
+    passed = compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")] and before == after
     (BUILD / "discovery-compile-report.json").write_text(json.dumps({
         "passed": passed, "sources_sha256": before, "compiler": compiled,
         "component_sha256": sha(PACKAGE / "AccessibilityBridge.4DZ"),

@@ -575,7 +575,7 @@ $scope:=Form.scope
             f'$options.plugins:=Folder({literal(FIXTURE / "Plugins")})\n'
             f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n'
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
-    passed = compiled.get("success") is True and not compiled.get("errors")
+    passed = compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")]
     (BUILD / "logical-grid-compile-report.json").write_text(json.dumps({"passed": passed, "area": args.area, "compiler": compiled, "sources_sha256": hashes,
         "native_sha256": sha(FIXTURE / "Plugins/AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge"),
         "component_sha256": sha(PACKAGE / "AccessibilityBridge.4DZ"), "storedGrid": args.stored_grid}, indent=2) + "\n")

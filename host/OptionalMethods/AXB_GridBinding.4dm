@@ -344,7 +344,11 @@ For ($row; 0; $count-1)
   If ($options.meta#Null)
    $meta:=$options.meta.call($item; New object("key"; $value; "row"; $row+1; "item"; $item))
   Else
-   $meta:=$item[$metaProperty]
+   // A row that is not an object has no metadata property to read.
+   $meta:=Null
+   If (Value type($item)=Is object)
+    $meta:=$item[$metaProperty]
+   End if
   End if
   If ($meta#Null)
    If (Value type($meta)#Is object)

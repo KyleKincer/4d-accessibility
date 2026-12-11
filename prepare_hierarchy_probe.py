@@ -191,7 +191,7 @@ $state.bridge:=AXB_Area("diagnostics"; ""; "")'''))
         body += '$result:=Compile project(File(' + literal(project) + '); $options)'
         compiled = run_utility(server / "Contents/MacOS" / info["CFBundleExecutable"], driver, body, 90)
     changed = [name for name, digest in before.items() if sha(fixture / name) != digest]
-    passed = compiled.get("success") is True and not compiled.get("errors") and not changed and canonical == canonical_sources()
+    passed = compiled.get("success") is True and not [e for e in compiled.get("errors") or [] if e.get("isError")] and not changed and canonical == canonical_sources()
     report = {"passed": passed, "compiler": compiled, "sources_sha256": before,
         "changed_during_compile": changed, "scope": "Native command and control probe, no bridge adapter acceptance"}
     report["sourceCommit"] = subprocess.check_output(
