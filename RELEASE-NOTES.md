@@ -1,3 +1,14 @@
+# 0.43.0, choose whether accessibility clients may act
+
+- **`AllowActions` sets whether accessibility clients may press controls or change values.** The setting lives in the `io.github.kylekincer.4d-accessibility` domain; `AXB_ALLOW_ACTIONS` overrides it for one 4D process, and a configuration profile can manage it. Restart 4D after changing it.
+  - `all`, the default, behaves as 0.42.2 did: every action and attribute write is allowed.
+  - `assistive-only` allows actions and writes only while VoiceOver is running or Switch Control is on. Other clients, such as UI automation and test drivers, can still read the whole tree and receive notifications, but can't act. macOS offers no public signal for Voice Control or Full Keyboard Access, so those need `all`.
+  - `off` refuses `AXPress`, `AXShowMenu`, `AXIncrement`, `AXDecrement`, `AXScrollToVisible`, custom actions, and writes of `AXValue`, `AXFocused`, `AXSelected`, `AXSelectedRows` and text selection, in bridge sessions, grids, generic forms, message dialogs, editors and progress windows. Reading and `AXObserver` notifications work in every mode.
+- **`AXB Status` reports the policy.** It advertises `allowActions 1` and names the policy before the activation state, for example `actions all`, `actions assistive-only; withheld` or `actions off`. See [performance](PERFORMANCE.md#allowing-actions).
+- Native provider tests cover the setting's parsing and each mode across nodes, grids, progress elements and passive value-change notifications; [activation acceptance](test_activation_fixture.py) checks `off` and `assistive-only` in compiled 4D.
+
+Upgrade the plugin and compiled component together.
+
 # 0.42.2, a missing highlight set or a non-object grid row no longer stops a window
 
 - **A collection list box row that isn't an object reads as unavailable instead of raising -20007.** 0.42.1 read a collection list box's source element straight into an Object variable in `AXB_GridValue`, so a scalar or Null element, or a binding whose source was gone or shorter than the list box, raised "-20007 Attempting to retype by using a pointer or a variant" in front of the user. The new `AXB_GridRow` helper returns the row only when the source is a collection or entity selection, the row is in range and the element is an object; otherwise the cell reads "Row is unavailable". A collection of scalars shown through `This.value` reads the element itself. Row metadata and the visible-row label reader skip non-object rows the same way. [test_grid_row.py](test_grid_row.py) reproduces it in interpreted and compiled modes.
