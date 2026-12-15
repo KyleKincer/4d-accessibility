@@ -1,4 +1,5 @@
 #import "InternalTable.h"
+#import "BridgePrivate.h"
 #import "Inactive.h"
 
 @class AXBInternalRow, AXBInternalColumn, AXBInternalCell;
@@ -136,6 +137,10 @@ static NSRect TableArea(AXBInternalTable *table, NSRect area) {
     AXBInternalTable *table = self.row.table;
     if (self.isEditable && [value isKindOfClass:NSString.class]) (void)[table.owner editText:value inArea:self.area ofLayer:table.layer movingPointer:table.pointer];
 }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute { return AXBAttributeIsSettable(self, attribute); }
+#pragma clang diagnostic pop
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
     if (AXBActionWhileInactive(selector)) return NO;
     if (selector == @selector(setAccessibilityValue:)) return self.isAccessibilityElement && self.isEditable;
@@ -176,6 +181,10 @@ static NSRect TableArea(AXBInternalTable *table, NSRect area) {
     if (self.table.cellActions) return self.cells.count && [self.cells.firstObject accessibilityPerformPress];
     return [self.table.owner clickArea:self.area inLayer:self.table.layer];
 }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute { return AXBAttributeIsSettable(self, attribute); }
+#pragma clang diagnostic pop
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
     if (AXBActionWhileInactive(selector)) return NO;
     if (selector == @selector(setAccessibilitySelected:) || selector == @selector(accessibilityPerformPress)) return self.isAccessibilityElement;
@@ -250,6 +259,7 @@ static NSRect TableArea(AXBInternalTable *table, NSRect area) {
     return height > 0 && [self.owner scrollLayer:self.layer down:down points:MAX(1, (NSInteger)whole.count - 1) * height];
 }
 - (NSArray<NSAccessibilityCustomAction *> *)scrollActions {
+    if (!AXBActionsAllowed()) return @[];
     __weak AXBInternalTable *weakSelf = self;
     NSMutableArray *actions = [NSMutableArray new];
     for (NSNumber *down in @[@YES, @NO])
@@ -261,6 +271,7 @@ static NSRect TableArea(AXBInternalTable *table, NSRect area) {
 }
 - (NSArray<NSAccessibilityCustomAction *> *)accessibilityCustomActions { return [self scrollActions]; }
 - (NSArray<NSString *> *)accessibilityActionNames {
+    if (!AXBActionsAllowed()) return @[];
     return AXBInternalFormChild(self.layer, @"vertical_scrollbar") ? @[@"AXScrollDownByPage", @"AXScrollUpByPage"] : @[];
 }
 - (void)accessibilityPerformAction:(NSString *)action {

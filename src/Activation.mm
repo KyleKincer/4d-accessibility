@@ -4,9 +4,14 @@
 #include <stdlib.h>
 
 typedef NS_ENUM(NSInteger, AXBActivationMode) { AXBActivationAuto, AXBActivationOn, AXBActivationOff };
+typedef NS_ENUM(NSInteger, AXBActionsMode) { AXBActionsAll, AXBActionsAssistiveOnly, AXBActionsOff };
 
 static std::atomic<bool> Active{false};
 static AXBActivationMode Mode = AXBActivationAuto;
+static std::atomic<NSInteger> ActionsMode{AXBActionsAll};
+static std::atomic<NSInteger> AssistiveOverride{-1};
+static std::atomic<double> VoiceOverCheckedAt{0};
+static std::atomic<bool> VoiceOverCached{false};
 static NSString *Reason = @"";
 static NSMutableArray<dispatch_block_t> *Pending; // Guarded by Lock.
 static NSObject *Lock;
@@ -87,10 +92,19 @@ static void Guard(NSWindow *window) {
 // macOS keeps VoiceOver's setting on when VoiceOver quits other than by its own toggle, so the
 // setting counts only while VoiceOver runs.
 static BOOL VoiceOverRunning(void) {
-    return NSWorkspace.sharedWorkspace.voiceOverEnabled &&
-        [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.VoiceOver"].count > 0;
+    if (!NSWorkspace.sharedWorkspace.voiceOverEnabled) {
+        VoiceOverCached.store(false);
+        return NO;
+    }
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    double checked = VoiceOverCheckedAt.load();
+    if (checked > 0 && now - checked < 0.25) return VoiceOverCached.load();
+    BOOL running = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.VoiceOver"].count > 0;
+    VoiceOverCached.store(running);
+    VoiceOverCheckedAt.store(now);
+    return running;
 }
-static id LaunchObserver;
+static id LaunchObserver, TerminateObserver;
 
 @interface AXBWorkspaceObserver : NSObject
 @end
@@ -98,10 +112,53 @@ static id LaunchObserver;
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     (void)object; (void)change; (void)context;
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
-    if ([keyPath isEqual:@"voiceOverEnabled"] && VoiceOverRunning()) Activate(@"VoiceOver", NO);
+    if ([keyPath isEqual:@"voiceOverEnabled"]) {
+        VoiceOverCheckedAt.store(0);
+        if (VoiceOverRunning()) Activate(@"VoiceOver", NO);
+    }
     if ([keyPath isEqual:@"switchControlEnabled"] && workspace.switchControlEnabled) Activate(@"Switch Control", NO);
 }
 @end
+
+static AXBActionsMode ReadActionsMode(void) {
+    NSString *value;
+    const char *variable = getenv("AXB_ALLOW_ACTIONS");
+    if (variable) value = @(variable);
+    else {
+        id preference = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AllowActions"), CFSTR("io.github.kylekincer.4d-accessibility")));
+        if ([preference isKindOfClass:NSString.class]) value = preference;
+    }
+    value = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    if ([value isEqual:@"off"]) return AXBActionsOff;
+    if ([value isEqual:@"assistive-only"]) return AXBActionsAssistiveOnly;
+    return AXBActionsAll;
+}
+
+static BOOL AssistiveTechnologyRunning(void) {
+    NSInteger override = AssistiveOverride.load();
+    if (override >= 0) return override > 0;
+    return NSWorkspace.sharedWorkspace.switchControlEnabled || VoiceOverRunning();
+}
+
+void AXBActionsInitialize(void) {
+    ActionsMode.store(ReadActionsMode());
+    VoiceOverCheckedAt.store(0);
+}
+
+BOOL AXBActionsAllowed(void) {
+    NSInteger mode = ActionsMode.load();
+    if (mode == AXBActionsAll) return YES;
+    if (mode == AXBActionsOff) return NO;
+    return AssistiveTechnologyRunning();
+}
+
+NSString *AXBActionsDescription(void) {
+    NSInteger mode = ActionsMode.load();
+    if (mode == AXBActionsOff) return @"actions off";
+    if (mode == AXBActionsAssistiveOnly)
+        return AXBActionsAllowed() ? @"actions assistive-only; allowed" : @"actions assistive-only; withheld";
+    return @"actions all";
+}
 
 static AXBActivationMode ReadMode(void) {
     NSString *value;
@@ -119,6 +176,7 @@ static AXBActivationMode ReadMode(void) {
 
 void AXBActivationInitialize(void) {
     Setup();
+    AXBActionsInitialize();
     Mode = ReadMode();
     if (Mode == AXBActivationOn) { Activate(@"configured", YES); return; }
     if (Mode == AXBActivationOff || Active) return;
@@ -130,7 +188,15 @@ void AXBActivationInitialize(void) {
         LaunchObserver = [workspace.notificationCenter addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil
                                                                usingBlock:^(NSNotification *note) {
             NSRunningApplication *application = note.userInfo[NSWorkspaceApplicationKey];
-            if ([application.bundleIdentifier isEqual:@"com.apple.VoiceOver"]) Activate(@"VoiceOver", NO);
+            if ([application.bundleIdentifier isEqual:@"com.apple.VoiceOver"]) {
+                VoiceOverCheckedAt.store(0);
+                Activate(@"VoiceOver", NO);
+            }
+        }];
+        TerminateObserver = [workspace.notificationCenter addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:nil
+                                                                  usingBlock:^(NSNotification *note) {
+            NSRunningApplication *application = note.userInfo[NSWorkspaceApplicationKey];
+            if ([application.bundleIdentifier isEqual:@"com.apple.VoiceOver"]) VoiceOverCheckedAt.store(0);
         }];
         ObservingWorkspace = YES;
     }
@@ -156,6 +222,8 @@ void AXBActivationShutdown(void) {
             [NSWorkspace.sharedWorkspace removeObserver:WorkspaceObserver forKeyPath:@"switchControlEnabled"];
             [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:LaunchObserver];
             LaunchObserver = nil;
+            [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:TerminateObserver];
+            TerminateObserver = nil;
             ObservingWorkspace = NO;
         }
     };
@@ -324,4 +392,9 @@ NSUInteger AXBActivationSentinelCountForTesting(void) {
     NSUInteger count = 0;
     for (NSView *sentinel in Sentinels.objectEnumerator) if (sentinel.superview) count++;
     return count;
+}
+
+void AXBActionsSetAssistiveForTesting(NSInteger state) {
+    AssistiveOverride.store(state < 0 ? -1 : (state > 0 ? 1 : 0));
+    VoiceOverCheckedAt.store(0);
 }
