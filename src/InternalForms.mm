@@ -244,6 +244,10 @@ CALayer *AXBInternalSubformContext(CALayer *subform) { return AXBInternalFormChi
                                                 @{@"AXTextStateChangeType": @1, @"AXTextChangeValues": changes, @"AXTextChangeElement": self});
     NSAccessibilityPostNotification(self, NSAccessibilitySelectedTextChangedNotification);
 }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute { return AXBAttributeIsSettable(self, attribute); }
+#pragma clang diagnostic pop
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
     if (AXBActionWhileInactive(selector)) return NO;
     if (selector == @selector(accessibilityPerformPress)) return (self.isButton || self.isPopup) && !self.disabled;
@@ -273,10 +277,12 @@ CALayer *AXBInternalSubformContext(CALayer *subform) { return AXBInternalFormChi
 - (BOOL)accessibilityPerformIncrement { return self.isScrollBar && [self.owner scrollList:self down:YES]; }
 - (BOOL)accessibilityPerformDecrement { return self.isScrollBar && [self.owner scrollList:self down:NO]; }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (AXBActionWhileInactive(selector)) return NO;
     if (selector == @selector(accessibilityPerformIncrement) || selector == @selector(accessibilityPerformDecrement)) return self.isScrollBar;
     return [super isAccessibilitySelectorAllowed:selector];
 }
 - (NSArray<NSString *> *)accessibilityActionNames {
+    if (!AXBActionsAllowed()) return @[];
     return self.isScrollBar ? @[NSAccessibilityIncrementAction, NSAccessibilityDecrementAction] : @[@"AXScrollDownByPage", @"AXScrollUpByPage"];
 }
 - (void)accessibilityPerformAction:(NSString *)action {
@@ -289,6 +295,7 @@ CALayer *AXBInternalSubformContext(CALayer *subform) { return AXBInternalFormChi
     return nil;
 }
 - (NSArray<NSAccessibilityCustomAction *> *)scrollActions {
+    if (!AXBActionsAllowed()) return @[];
     __weak AXBInternalList *weakSelf = self;
     NSMutableArray *actions = [NSMutableArray new];
     for (NSNumber *down in @[@YES, @NO])
@@ -405,6 +412,7 @@ static void PostKey(NSWindow *window, NSString *characters, NSEventModifierFlags
     }
 }
 - (BOOL)clickElement:(AXBInternalFormElement *)element {
+    if (!AXBActionsAllowed()) return NO;
     NSWindow *window = self.formView.window;
     if (!window || !element.layer || element.layer.hidden || !window.isVisible) return NO;
     __weak AXBInternalFormOverlay *weakSelf = self;
@@ -425,6 +433,7 @@ static void PostKey(NSWindow *window, NSString *characters, NSEventModifierFlags
 // Run a block with the window and the area's center in it, once the form has settled, while
 // the layer is still shown.
 - (BOOL)atArea:(NSRect)area inLayer:(CALayer *)layer perform:(void (^)(NSWindow *window, NSPoint point))block {
+    if (!AXBActionsAllowed()) return NO;
     NSWindow *window = self.formView.window;
     if (!window || !layer || layer.hidden || !window.isVisible) return NO;
     __weak AXBInternalFormOverlay *weakSelf = self;
@@ -529,6 +538,7 @@ static CALayer *ListLayer(AXBInternalFormElement *list) {
     return down ? bottom < 1 : top > 0;
 }
 - (BOOL)scrollLayer:(CALayer *)layer down:(BOOL)down points:(CGFloat)points {
+    if (!AXBActionsAllowed()) return NO;
     if (![self canScrollLayer:layer down:down] || points <= 0) return NO;
     __weak AXBInternalFormOverlay *weakSelf = self;
     __weak CALayer *weakLayer = layer;
@@ -590,6 +600,7 @@ static CALayer *ListLayer(AXBInternalFormElement *list) {
     NSAccessibilityPostNotification(element, NSAccessibilityFocusedUIElementChangedNotification);
 }
 - (BOOL)focusField:(AXBInternalFormElement *)element {
+    if (!AXBActionsAllowed()) return NO;
     NSWindow *window = self.formView.window;
     if (!window.isVisible || !window.isKeyWindow || !element.layer) return NO;
     __weak NSWindow *weakWindow = window;
@@ -605,6 +616,7 @@ static CALayer *ListLayer(AXBInternalFormElement *list) {
     return YES;
 }
 - (BOOL)replaceText:(NSString *)text inElement:(AXBInternalFormElement *)element {
+    if (!AXBActionsAllowed()) return NO;
     NSWindow *window = self.formView.window;
     if (!window.isVisible || !window.isKeyWindow || !element.layer) return NO;
     // Type each character as an ordinary key event so 4D's own editor applies it.

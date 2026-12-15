@@ -47,6 +47,22 @@ void AXBHooksNoteInstalled(void);
 // For diagnostics: for example "4D 20.8; hooks installed" or "4D 21.0; hooks withheld".
 NSString *AXBHooksDescription(void);
 
+// Whether accessibility clients may invoke actions or write attribute values. Reading the tree and
+// receiving accessibility notifications remain enabled regardless of this setting.
+//
+// The AllowActions preference in the io.github.kylekincer.4d-accessibility domain, or the
+// AXB_ALLOW_ACTIONS environment variable, chooses:
+// - all (the default): every accessibility action and attribute write is allowed;
+// - assistive-only: actions and writes are allowed only while VoiceOver is running or Switch
+//   Control is enabled;
+// - off: every accessibility action and attribute write is refused.
+void AXBActionsInitialize(void);
+// Thread-safe.
+BOOL AXBActionsAllowed(void);
+// For diagnostics: "actions all", "actions assistive-only; allowed",
+// "actions assistive-only; withheld", or "actions off".
+NSString *AXBActionsDescription(void);
+
 // What a form shows can have changed. A described form is described again only after a change,
 // or after its idle interval: describing an unchanged form costs its process for nothing.
 // A significant change is one 4D shows: a form object drawn again, the user's input, a window
@@ -76,3 +92,6 @@ void AXBStopObservingChanges(void);
 void AXBActivationSetActiveForTesting(BOOL active);
 // Test support: the number of windows carrying a wake sentinel.
 NSUInteger AXBActivationSentinelCountForTesting(void);
+// Test support: override assistive-technology detection for AllowActions=assistive-only
+// (-1 clears the override, 0 forces off, 1 forces on).
+void AXBActionsSetAssistiveForTesting(NSInteger state);

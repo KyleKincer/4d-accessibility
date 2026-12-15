@@ -306,6 +306,7 @@ static BOOL AXBParked(NSDictionary *data, AXBWindowView *view) {
     return [self.owner.window convertRectToScreen:[self.owner convertRect:clipped toView:nil]];
 }
 - (BOOL)queue:(NSString *)operation value:(id)value {
+    if (!AXBActionsAllowed()) return NO;
     BOOL readable = [operation isEqual:@"reveal"] && [self.owner canAct];
     if (!NSThread.isMainThread || !NSApp.isActive || (!self.isAccessibilityEnabled && !readable) || ![self isAccessibilityElement]) return NO;
     BOOL accepted = [self.owner.session enqueueNode:self.data[@"id"] revision:self.revision operation:operation value:value observedSnapshot:self.owner.publishedSnapshot now:Now()];
@@ -344,7 +345,7 @@ static BOOL AXBParked(NSDictionary *data, AXBWindowView *view) {
     if ([self isAccessibilitySelectorAllowed:@selector(accessibilityPerformConfirm)]) [actions addObject:NSAccessibilityConfirmAction];
     if ([self isAccessibilitySelectorAllowed:@selector(accessibilityPerformCancel)]) [actions addObject:NSAccessibilityCancelAction];
     if (@available(macOS 26.0, *)) {
-        if ([self.data[@"revealable"] boolValue] && self.isAccessibilityElement && [self.owner canAct] && NSApp.isActive)
+        if ([self.data[@"revealable"] boolValue] && self.isAccessibilityElement && [self.owner canAct] && NSApp.isActive && AXBActionsAllowed())
             [actions addObject:NSAccessibilityScrollToVisibleAction];
     }
     return actions;
@@ -360,12 +361,14 @@ static BOOL AXBParked(NSDictionary *data, AXBWindowView *view) {
 }
 #pragma clang diagnostic pop
 - (BOOL)accessibilityPerformPress {
+    if (!AXBActionsAllowed()) return NO;
     if (self.data[@"choices"]) return [self.owner showChoicesFor:self];
     return [self queue:[self.data[@"combo"] boolValue] ? @"showMenu" : @"press" value:nil];
 }
 // An editable picture offers 4D's standard edit actions; the host runs each
 // through the focused picture, as the keyboard commands do.
 - (NSArray<NSAccessibilityCustomAction *> *)accessibilityCustomActions {
+    if (!AXBActionsAllowed()) return @[];
     NSMutableArray *actions = [NSMutableArray new];
     __weak AXBNode *weakSelf = self;
     for (NSString *action in self.data[@"pictureActions"]) {
@@ -381,7 +384,7 @@ static BOOL AXBParked(NSDictionary *data, AXBWindowView *view) {
     if ([self.data[@"role"] isEqual:@"splitter"] && [value isKindOfClass:NSNumber.class]) (void)[self queue:@"setValue" value:value];
 }
 - (BOOL)accessibilityPerformShowMenu {
-    if (!self.isAccessibilityElement || !self.isAccessibilityEnabled) return NO;
+    if (!AXBActionsAllowed() || !self.isAccessibilityElement || !self.isAccessibilityEnabled) return NO;
     if (self.data[@"choices"]) return [self.owner showChoicesFor:self];
     // A button's own pop-up menu opens with its ordinary click; 4D runs On Alternative Click.
     if (self.data[@"menu"]) return [self queue:@"showMenu" value:nil];
@@ -923,7 +926,7 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
 // a choice then runs through 4D's palette and the control's own handler.
 - (BOOL)showChoicesFor:(AXBNode *)node {
     NSArray *choices = node.data[@"choices"];
-    if (!NSThread.isMainThread || self.choiceMenu || !node.isAccessibilityElement || !node.isAccessibilityEnabled || !self.window.isKeyWindow) return NO;
+    if (!AXBActionsAllowed() || !NSThread.isMainThread || self.choiceMenu || !node.isAccessibilityElement || !node.isAccessibilityEnabled || !self.window.isKeyWindow) return NO;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:node.data[@"label"] ?: @""];
     menu.autoenablesItems = NO;
     NSMenuItem *selected = nil;

@@ -1,4 +1,5 @@
 #import "ProgressWindows.h"
+#import "Activation.h"
 #import "InternalForms.h"
 #import "DrawnText.h"
 #import <QuartzCore/QuartzCore.h>
@@ -86,7 +87,7 @@ static BOOL ProgressFraction(NSString *text, double *fraction) {
     return [self.owner clickLayer:self.layer];
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
-    if (selector == @selector(accessibilityPerformPress)) return [self.accessibilityRole isEqual:NSAccessibilityButtonRole];
+    if (selector == @selector(accessibilityPerformPress)) return AXBActionsAllowed() && [self.accessibilityRole isEqual:NSAccessibilityButtonRole];
     return [super isAccessibilitySelectorAllowed:selector];
 }
 @end
@@ -128,6 +129,7 @@ static void CollectProgresses(CALayer *context, NSMutableArray<CALayer *> *found
     return [view.window convertRectToScreen:[view convertRect:inView toView:nil]];
 }
 - (BOOL)clickLayer:(CALayer *)layer {
+    if (!AXBActionsAllowed()) return NO;
     NSWindow *window = self.formView.window;
     if (!window.isVisible || !layer || layer.hidden) return NO;
     NSRect frame = [self screenFrameForLayer:layer];

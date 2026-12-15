@@ -31,7 +31,25 @@ defaults delete io.github.kylekincer.4d-accessibility Activation   # back to aut
 
 A configuration profile can manage the same domain and key. The `AXB_ACTIVATION` environment variable overrides the setting for one 4D process, for tests and diagnosis. Restart 4D after changing the mode.
 
-`AXB Status` ends with the 4D version, whether the plugin observes 4D's drawing, and the mode and state: for example `4D 20.8; hooks not installed; auto; dormant` or `4D 20.8; hooks installed; auto; active; VoiceOver`. `AXB Active` returns 1 when the process is active.
+`AXB Status` ends with the 4D version, whether the plugin observes 4D's drawing, the action policy, and the mode and state: for example `4D 20.8; hooks not installed; actions all; auto; dormant` or `4D 20.8; hooks installed; actions off; auto; active; accessibility client`. `AXB Active` returns 1 when the process is active.
+
+### Allowing actions
+
+The `AllowActions` setting in the `io.github.kylekincer.4d-accessibility` domain controls whether accessibility clients may invoke actions (`AXPress`, `AXShowMenu`, `AXIncrement`, `AXDecrement`, `AXScrollToVisible`, custom actions) or write attribute values (`AXValue`, `AXFocused`, `AXSelected`, `AXSelectedRows`, text selection). Reading the accessibility tree and receiving `AXObserver` notifications remain enabled in every mode.
+
+| Mode | Effect |
+| --- | --- |
+| `all` (default) | Every accessibility action and attribute write is allowed. Preserves full compatibility for assistive technologies and UI automation. |
+| `assistive-only` | Actions and writes are allowed only while VoiceOver is running (`NSWorkspace.voiceOverEnabled` with a running `com.apple.VoiceOver` process) or Switch Control is enabled (`NSWorkspace.switchControlEnabled`). Other accessibility clients remain read-only. macOS does not expose public `NSWorkspace` signals for Voice Control or Full Keyboard Access; those require `all`. |
+| `off` | Every accessibility action and attribute write is refused across bridge sessions, grids, generic forms, message dialogs, editors and progress windows. |
+
+```sh
+defaults write io.github.kylekincer.4d-accessibility AllowActions -string off
+defaults write io.github.kylekincer.4d-accessibility AllowActions -string assistive-only
+defaults delete io.github.kylekincer.4d-accessibility AllowActions   # back to all
+```
+
+A configuration profile can manage the same domain and key, and the `AXB_ALLOW_ACTIONS` environment variable overrides the setting for one 4D process. Restart 4D after changing the setting.
 
 ### Observing 4D's drawing
 

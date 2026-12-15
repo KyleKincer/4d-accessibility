@@ -88,7 +88,7 @@ End case
             f'$options.plugins:=Folder({literal(FIXTURE / "Plugins")})\n'
             f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n'
             f'$result:=Compile project(File({literal(project)}); $options)', 120)
-    if not (result.get("success") is True and not result.get("errors")):
+    if not (result.get("success") is True and not any(e.get("isError", True) for e in result.get("errors", []))):
         print(json.dumps(result, indent=2))
         raise SystemExit("FAIL: activation fixture compilation")
     return project
@@ -117,21 +117,25 @@ def main():
         print(("PASS: " if condition else "FAIL: ") + message, flush=True)
         assert condition, message
 
-    def launch(mode, hooks=None):
+    def launch(mode, hooks=None, allow_actions=None):
         (FIXTURE / "Resources").mkdir(exist_ok=True)
         status_file.unlink(missing_ok=True)
         (FIXTURE / "Resources/error.json").unlink(missing_ok=True)
         environment = dict(os.environ)
         environment.pop("AXB_ACTIVATION", None)
         environment.pop("AXB_HOOKS", None)
+        environment.pop("AXB_ALLOW_ACTIONS", None)
         if mode != "auto":
             environment["AXB_ACTIVATION"] = mode
         if hooks:
             environment["AXB_HOOKS"] = hooks
+        if allow_actions:
+            environment["AXB_ALLOW_ACTIONS"] = allow_actions
         command = [APPLICATION, "--project", str(project), "--dataless", "--opening-mode", "compiled", "--webadmin-auto-start", "false"]
         if args.intel:
             command = ["arch", "-x86_64", *command]
-        log = (BUILD / f"activation-{mode}.log").open("w")
+        suffix = f"{mode}-{allow_actions}" if allow_actions else mode
+        log = (BUILD / f"activation-{suffix}.log").open("w")
         process = subprocess.Popen(command, stdout=log, stderr=log, env=environment)
         wait_for_start(process, project, lambda: status_file.exists(), BUILD, timeout=60, awake=False)
         return process
@@ -229,6 +233,35 @@ def main():
         finally:
             stop(process)
 
+        process = launch("auto", allow_actions="off")
+        try:
+            alpha = ax.wait_for(lambda: window(process).find("/Alpha"), "allowActions off: the form was not published", timeout=10)
+            state = ax.wait_for(lambda: status(process) if status(process)["active"] == 1 else None,
+                                "allowActions off: the process did not report activation", timeout=3)
+            check("; actions off;" in state["status"] and alpha.read("AXDescription") == "Alpha" and alpha.read("AXEnabled") is True,
+                  "allowActions off: reads and enabled state stay available")
+            check((alpha.actions() or []) == [], "allowActions off: Alpha offers no actions")
+            # macOS reports success for an action the element does not offer: the method must not run.
+            alpha.press()
+            time.sleep(1.5)
+            check(status(process)["pressed"] == "", "allowActions off: pressing Alpha does not run its method")
+        finally:
+            stop(process)
+
+        process = launch("auto", allow_actions="assistive-only")
+        try:
+            alpha = ax.wait_for(lambda: window(process).find("/Alpha"), "allowActions assistive-only: the form was not published", timeout=10)
+            state = ax.wait_for(lambda: status(process) if status(process)["active"] == 1 else None,
+                                "allowActions assistive-only: the process did not report activation", timeout=3)
+            check("; actions assistive-only; withheld;" in state["status"] and alpha.read("AXDescription") == "Alpha",
+                  "allowActions assistive-only: without VoiceOver or Switch Control, reads work and actions are withheld")
+            check((alpha.actions() or []) == [], "allowActions assistive-only: Alpha offers no actions without assistive technology")
+            alpha.press()
+            time.sleep(1.5)
+            check(status(process)["pressed"] == "", "allowActions assistive-only: pressing Alpha does not run its method without assistive technology")
+        finally:
+            stop(process)
+
         if args.voiceover:
             import voiceover_session
             vo = voiceover_session
@@ -246,11 +279,17 @@ def main():
                 check(alpha.read("AXDescription") == "Alpha", "VoiceOver: the woken form is published")
             finally:
                 stop(process)
-            process = launch("auto")
+            process = launch("auto", allow_actions="assistive-only")
             try:
                 state = status(process)
-                check(state["active"] == 1 and state["status"].endswith("auto; active; VoiceOver"),
-                      "VoiceOver: the process starts active while VoiceOver is on")
+                check(state["active"] == 1 and state["status"].endswith("auto; active; VoiceOver") and "; actions assistive-only; allowed;" in state["status"],
+                      "VoiceOver: the process starts active and allows actions under assistive-only while VoiceOver is on")
+                alpha = ax.wait_for(lambda: window(process).find("/Alpha"), "VoiceOver assistive-only: the form was not published", timeout=10)
+                check("AXPress" in (alpha.actions() or []) and alpha.press() == 0,
+                      "VoiceOver assistive-only: Alpha offers and accepts a press while VoiceOver runs")
+                ax.wait_for(lambda: status(process)["pressed"] == "Alpha",
+                            "VoiceOver assistive-only: the press did not reach the form's method", timeout=10)
+                check(True, "VoiceOver assistive-only: the press runs the form's own method")
             finally:
                 stop(process)
         report["passed"] = True

@@ -234,7 +234,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     NSMutableArray *actions = [NSMutableArray new];
     if ([self isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)]) [actions addObject:NSAccessibilityPressAction];
     if (@available(macOS 26.0, *)) {
-        if (self.isAccessibilityElement && self.table.isAccessibilityEnabled && NSApp.isActive && [self.table.grid.descriptor[@"actions"][@"reveal"] boolValue])
+        if (self.isAccessibilityElement && self.table.isAccessibilityEnabled && NSApp.isActive && AXBActionsAllowed() && [self.table.grid.descriptor[@"actions"][@"reveal"] boolValue])
             [actions addObject:NSAccessibilityScrollToVisibleAction];
     }
     return actions;
@@ -371,7 +371,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-- (NSArray *)accessibilityActionNames { return self.isAccessibilityEnabled ? @[NSAccessibilityPressAction] : @[]; }
+- (NSArray *)accessibilityActionNames { return [self isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)] ? @[NSAccessibilityPressAction] : @[]; }
 - (void)accessibilityPerformAction:(NSString *)action {
     if ([action isEqual:NSAccessibilityPressAction]) (void)[self accessibilityPerformPress];
 }
@@ -602,7 +602,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     if ([self isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)]) [actions addObject:NSAccessibilityPressAction];
     if (@available(macOS 26.0, *)) {
         if (self.metadata && self.isAccessibilityElement && [self.table.grid.descriptor[@"actions"][@"reveal"] boolValue] &&
-            [self.table.owner canAct]) [actions addObject:NSAccessibilityScrollToVisibleAction];
+            [self.table.owner canAct] && NSApp.isActive && AXBActionsAllowed()) [actions addObject:NSAccessibilityScrollToVisibleAction];
     }
     return actions;
 }

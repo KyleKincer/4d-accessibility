@@ -2488,12 +2488,207 @@ static void ActivationTest(void) {
     AXBHooksConfigure(0);
 }
 
+static void AllowActionsTest(void) {
+    // Preference/env parsing and diagnostics.
+    unsetenv("AXB_ALLOW_ACTIONS");
+    AXBActionsSetAssistiveForTesting(-1);
+    AXBActionsInitialize();
+    Check(AXBActionsAllowed() && [AXBActionsDescription() isEqual:@"actions all"],
+          "AllowActions defaults to all for backward compatibility");
+
+    setenv("AXB_ALLOW_ACTIONS", "  OFF \n", 1);
+    AXBActionsInitialize();
+    Check(!AXBActionsAllowed() && [AXBActionsDescription() isEqual:@"actions off"],
+          "AllowActions=off withholds all actions and trims/lowercases input");
+
+    setenv("AXB_ALLOW_ACTIONS", "assistive-only", 1);
+    AXBActionsInitialize();
+    AXBActionsSetAssistiveForTesting(0);
+    Check(!AXBActionsAllowed() && [AXBActionsDescription() isEqual:@"actions assistive-only; withheld"],
+          "AllowActions=assistive-only withholds actions without VoiceOver or Switch Control");
+    AXBActionsSetAssistiveForTesting(1);
+    Check(AXBActionsAllowed() && [AXBActionsDescription() isEqual:@"actions assistive-only; allowed"],
+          "AllowActions=assistive-only allows actions when an assistive technology is active");
+
+    setenv("AXB_ALLOW_ACTIONS", "all", 1);
+    AXBActionsInitialize();
+    AXBActionsSetAssistiveForTesting(0);
+    Check(AXBActionsAllowed() && [AXBActionsDescription() isEqual:@"actions all"],
+          "AllowActions=all allows actions without an assistive technology");
+
+    setenv("AXB_ALLOW_ACTIONS", "unrecognized-value", 1);
+    AXBActionsInitialize();
+    Check(AXBActionsAllowed() && [AXBActionsDescription() isEqual:@"actions all"],
+          "unrecognized AllowActions values fall back to all");
+
+    // Live AXBNode & AXBGridNode enforcement: off and assistive-only block mutations while
+    // keeping read-only inspection and value/focus notifications functional.
+    NSWindow *window = Window(@"AXB allowActions");
+    [NSApp activateIgnoringOtherApps:YES]; [window makeKeyAndOrderFront:nil]; Pump();
+    NSString *session = Open(window, 9091);
+    NSDictionary *buttonData = @{@"id": @"save", @"role": @"button", @"label": @"Save", @"value": @"",
+        @"enabled": @YES, @"visible": @YES, @"revealable": @YES, @"frame": @[@10, @10, @80, @24]};
+    NSMutableDictionary *fieldData = [@{@"id": @"notes", @"role": @"textfield", @"label": @"Notes", @"value": @"Initial",
+        @"editable": @YES, @"focusable": @YES, @"enabled": @YES, @"visible": @YES, @"frame": @[@100, @10, @120, @24]} mutableCopy];
+    NSDictionary *popupData = @{@"id": @"palette", @"role": @"popup", @"label": @"Palette", @"value": @"Red",
+        @"choices": @[@"Red", @"Blue"], @"choice": @1, @"enabled": @YES, @"visible": @YES, @"frame": @[@230, @10, @80, @24]};
+    NSDictionary *pictureData = @{@"id": @"photo", @"role": @"image", @"label": @"Photo", @"value": @"",
+        @"pictureActions": @[@"cut", @"copy", @"paste", @"clear"], @"enabled": @YES, @"visible": @YES, @"frame": @[@320, @10, @60, @24]};
+    NSDictionary *gridData = @{
+        @"id": @"orders", @"role": @"table", @"label": @"Orders", @"value": @"", @"enabled": @YES, @"visible": @YES, @"frame": @[@10, @50, @300, @120],
+        @"grid": @{
+            @"generation": @"aa", @"order": @1, @"headerHeight": @20,
+            @"columns": @[@{@"id": @"col1", @"label": @"Item", @"enabled": @YES, @"editable": @YES,
+                            @"header": @{@"visible": @YES, @"enabled": @YES, @"press": @YES, @"sortable": @YES, @"sort": @"none"}}],
+            @"rows": @[@"r1", @"r2"], @"visible": @[@"r1", @"r2"], @"selected": @[@"r1"],
+            @"disabled": @[], @"uneditable": @[], @"unselectable": @[],
+            @"actions": @{@"select": @YES, @"edit": @YES, @"reveal": @YES, @"disclose": @YES},
+            @"outline": @{
+                @"r1": @{@"parent": @"", @"level": @0, @"kind": @"group", @"label": @"Group A", @"expanded": @YES, @"frame": @[@10, @70, @300, @20]},
+                @"r2": @{@"parent": @"r1", @"level": @1, @"kind": @"leaf"},
+            },
+            @"headers": @{@"col1": @[@10, @50, @300, @20]},
+            @"frames": @{@"r1": @{@"col1": @[@10, @70, @300, @20]}, @"r2": @{@"col1": @[@10, @90, @300, @20]}},
+        },
+    };
+    NSDictionary *gridPage = @{
+        @"node": @"orders", @"generation": @"aa", @"order": @1, @"row": @0, @"column": @0,
+        @"rows": @[
+            @{@"id": @"r1", @"cells": @[@{@"column": @"col1", @"value": @"Group A", @"editable": @NO, @"enabled": @YES}]},
+            @{@"id": @"r2", @"cells": @[@{@"column": @"col1", @"value": @"Guitar", @"editable": @YES, @"enabled": @YES}]},
+        ],
+    };
+    NSMutableDictionary *snapshot = [@{@"version": @1, @"revision": @1, @"label": @"AllowActions", @"enabled": @YES,
+        @"nodes": @[buttonData, fieldData, popupData, pictureData, gridData]} mutableCopy];
+    Check([Exchange(window, 9091, 1, session, snapshot, nil, nil, nil, @[gridPage])[@"ok"] boolValue],
+          "AllowActions test snapshot accepted"); Pump();
+    NSArray *children = Provider(window).accessibilityChildren;
+    AXBNode *btn = children[0], *fld = children[1], *pop = children[2], *pic = children[3];
+    AXBGridNode *grid = children[4];
+    id row1 = [grid accessibilityRows][0], row2 = [grid accessibilityRows][1];
+    id cell1 = [row1 accessibilityChildren][0], cell2 = [row2 accessibilityChildren][0];
+    id disclosure = [cell1 accessibilityChildren].lastObject;
+    id header = [grid accessibilityColumnHeaderUIElements].firstObject;
+
+    // Mode: off
+    setenv("AXB_ALLOW_ACTIONS", "off", 1);
+    AXBActionsInitialize();
+    id cell2Child = [cell2 accessibilityChildren].firstObject;
+    Check([[btn accessibilityLabel] isEqual:@"Save"] && [btn isAccessibilityEnabled] &&
+          [[fld accessibilityValue] isEqual:@"Initial"] && [fld isAccessibilityEnabled] &&
+          [[cell2Child accessibilityValue] isEqual:@"Guitar"],
+          "AllowActions=off preserves full read-only attributes and enabled state");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    Check(![btn isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)] &&
+          [[btn accessibilityActionNames] isEqual:@[]] &&
+          ![fld isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)] &&
+          ![fld isAccessibilitySelectorAllowed:@selector(setAccessibilityFocused:)] &&
+          ![fld accessibilityIsAttributeSettable:NSAccessibilityValueAttribute] &&
+          ![fld accessibilityIsAttributeSettable:NSAccessibilityFocusedAttribute] &&
+          ![pop isAccessibilitySelectorAllowed:@selector(accessibilityPerformShowMenu)] &&
+          [[pic accessibilityCustomActions] count] == 0,
+          "AllowActions=off hides all actions, custom actions and writable attributes on AXBNode");
+    Check(![grid isAccessibilitySelectorAllowed:@selector(setAccessibilitySelectedRows:)] &&
+          ![grid accessibilityIsAttributeSettable:NSAccessibilitySelectedRowsAttribute] &&
+          ![row2 isAccessibilitySelectorAllowed:@selector(setAccessibilitySelected:)] &&
+          ![row2 accessibilityIsAttributeSettable:NSAccessibilitySelectedAttribute] &&
+          ![cell2 isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)] &&
+          [[cell2 accessibilityActionNames] isEqual:@[]] &&
+          [[disclosure accessibilityActionNames] isEqual:@[]] &&
+          [[header accessibilityActionNames] isEqual:@[]],
+          "AllowActions=off hides all actions and writable attributes across AXBGridNode parts");
+    Check(![btn accessibilityPerformPress] && ![pop accessibilityPerformPress] && ![pop accessibilityPerformShowMenu],
+          "AllowActions=off refuses direct press and showMenu calls");
+    [btn accessibilityPerformAction:NSAccessibilityScrollToVisibleAction];
+    [fld setAccessibilityValue:@"Mutated"];
+    [fld setAccessibilityFocused:YES];
+    [grid setAccessibilitySelectedRows:@[row2]];
+    [row2 setAccessibilitySelected:YES];
+    [cell2 setAccessibilityValue:@"Changed"];
+    Check(![cell2 accessibilityPerformPress] && ![disclosure accessibilityPerformPress] && ![header accessibilityPerformPress],
+          "AllowActions=off refuses direct grid cell, disclosure and header presses");
+#pragma clang diagnostic pop
+    Check(Exchange(window, 9091, 1, session, snapshot)[@"action"] == nil,
+          "AllowActions=off enqueues zero actions on the host session");
+
+    // Passive host notifications still fire under AllowActions=off (AXObserver path).
+    Posts = [NSMutableArray new];
+    fieldData[@"value"] = @"Updated by user";
+    snapshot[@"revision"] = @2;
+    Exchange(window, 9091, 1, session, snapshot); Pump();
+    BOOL valueNotified = NO;
+    for (NSDictionary *post in Posts) valueNotified |= post[@"element"] == fld && [post[@"notification"] isEqual:NSAccessibilityValueChangedNotification];
+    Check(valueNotified && [[fld accessibilityValue] isEqual:@"Updated by user"],
+          "AllowActions=off preserves AX value-changed notifications and live reads");
+    Posts = nil;
+
+    // Mode: assistive-only (withheld -> allowed)
+    setenv("AXB_ALLOW_ACTIONS", "assistive-only", 1);
+    AXBActionsInitialize();
+    AXBActionsSetAssistiveForTesting(0);
+    Check(![btn isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)] &&
+          ![btn accessibilityPerformPress] &&
+          Exchange(window, 9091, 1, session, snapshot)[@"action"] == nil,
+          "AllowActions=assistive-only blocks actions when no assistive technology is running");
+    AXBActionsSetAssistiveForTesting(1);
+    Check([btn isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)] &&
+          [fld isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)] &&
+          [[pic accessibilityCustomActions] count] == 4 &&
+          [btn accessibilityPerformPress],
+          "AllowActions=assistive-only permits actions when VoiceOver or Switch Control is active");
+    NSDictionary *allowedAction = Exchange(window, 9091, 1, session, snapshot)[@"action"];
+    Check([allowedAction[@"node"] isEqual:@"save"] && [allowedAction[@"operation"] isEqual:@"press"],
+          "AllowActions=assistive-only dispatches the press to the host once assistive technology is active");
+    Exchange(window, 9091, 1, session, snapshot, @{@"id": allowedAction[@"id"], @"status": @"completed", @"message": @"done"}); Pump();
+
+    // Mode: all (explicit) without assistive technology
+    setenv("AXB_ALLOW_ACTIONS", "all", 1);
+    AXBActionsInitialize();
+    AXBActionsSetAssistiveForTesting(0);
+    Check([btn isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)] && [btn accessibilityPerformPress],
+          "AllowActions=all permits actions without assistive technology");
+    NSDictionary *allAction = Exchange(window, 9091, 1, session, snapshot)[@"action"];
+    Check([allAction[@"node"] isEqual:@"save"], "AllowActions=all enqueues actions normally");
+    [window close]; Pump();
+
+    // Progress windows & internal overlay elements also respect AllowActions=off.
+    AXBProgressEnableForTesting();
+    NSWindow *progWin = Window(@"AXB progress allowActions");
+    [progWin makeKeyAndOrderFront:nil]; Pump();
+    NSView *progForm = [[NSView alloc] initWithFrame:progWin.contentView.bounds];
+    progForm.wantsLayer = YES;
+    [progWin.contentView addSubview:progForm];
+    CALayer *progCtx = [CALayer layer]; progCtx.name = @"formContext"; progCtx.frame = progForm.layer.bounds;
+    [progForm.layer addSublayer:progCtx];
+    ProgressLayers(progCtx, NSMakeRect(0, 60, 400, 68), @"Working", @"Step 1", @"0.5", YES);
+    Check(AXBProgressRefreshWindow(progWin), "progress test window published");
+    id stopBtn = ProgressElement(progForm, @"axb/progress/1/stop");
+    setenv("AXB_ALLOW_ACTIONS", "off", 1);
+    AXBActionsInitialize();
+    Check([[stopBtn accessibilityLabel] isEqual:@"Stop"] &&
+          ![stopBtn isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)] &&
+          ![stopBtn accessibilityPerformPress],
+          "AllowActions=off keeps Progress Stop readable while blocking its press");
+    setenv("AXB_ALLOW_ACTIONS", "all", 1);
+    AXBActionsInitialize();
+    Check([stopBtn isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)],
+          "AllowActions=all restores Progress Stop press");
+    [progWin close]; Pump();
+
+    // Restore clean defaults for subsequent tests.
+    AXBActionsSetAssistiveForTesting(-1);
+    unsetenv("AXB_ALLOW_ACTIONS");
+    AXBActionsInitialize();
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
         ActivationTest();
+        AllowActionsTest();
         StableIdentifierTest();
         OutlineSemanticsTest();
         OutlineDisclosureTest();
