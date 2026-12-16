@@ -1,3 +1,14 @@
+# 0.43.0, AllowActions preference for read-only or assistive-only operation
+
+- **`AllowActions` preference (`all`, `assistive-only`, `off`).** Controls whether accessibility clients may invoke actions (`AXPress`, `AXShowMenu`, `AXIncrement`, `AXDecrement`, `AXScrollToVisible`, custom actions) or write attribute values (`AXValue`, `AXFocused`, `AXSelected`, `AXSelectedRows`, text selection), while keeping read-only accessibility tree inspection and `AXObserver` notifications enabled in every mode. Configured via `defaults write io.github.kylekincer.4d-accessibility AllowActions -string <mode>` (MDM-manageable) or overridden per process with `AXB_ALLOW_ACTIONS`.
+  - **`all` (default):** Every accessibility action and attribute write is allowed, preserving full backward compatibility for assistive technologies and UI automation.
+  - **`assistive-only`:** Actions and attribute writes are allowed only while VoiceOver is running (`NSWorkspace.voiceOverEnabled` with a running `com.apple.VoiceOver` process) or Switch Control is enabled (`NSWorkspace.switchControlEnabled`). Other accessibility clients stay read-only. (Voice Control and Full Keyboard Access do not expose public `NSWorkspace` signals on macOS and require `all`.)
+  - **`off`:** Refuses every accessibility action and attribute write across bridge sessions, grids, generic forms, message dialogs, editors and progress windows, both in advertised selectors/attributes and at direct execution.
+- **`AXB Status` action-policy reporting.** `AXB Status` advertises `allowActions 1` and reports `actions all`, `actions assistive-only; allowed`, `actions assistive-only; withheld`, or `actions off` ahead of the activation mode and state. See [performance and configuration](PERFORMANCE.md#allowing-actions).
+- [Activation acceptance](test_activation_fixture.py) and [native provider tests](tests/NativeProviderTests.mm) cover `all`, `assistive-only` and `off` in live compiled 4D 20.8 and unit tests.
+
+Upgrade the plugin and compiled component together.
+
 # 0.42.2, a missing highlight set or a non-object grid row no longer stops a window
 
 - **A collection list box row that isn't an object reads as unavailable instead of raising -20007.** 0.42.1 read a collection list box's source element straight into an Object variable in `AXB_GridValue`, so a scalar or Null element, or a binding whose source was gone or shorter than the list box, raised "-20007 Attempting to retype by using a pointer or a variant" in front of the user. The new `AXB_GridRow` helper returns the row only when the source is a collection or entity selection, the row is in range and the element is an object; otherwise the cell reads "Row is unavailable". A collection of scalars shown through `This.value` reads the element itself. Row metadata and the visible-row label reader skip non-object rows the same way. [test_grid_row.py](test_grid_row.py) reproduces it in interpreted and compiled modes.

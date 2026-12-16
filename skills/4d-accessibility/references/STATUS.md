@@ -42,6 +42,10 @@ Version 0.19.7 packages the helper corrections below together with the plugin an
 
 The signed 0.19.6 draft passed 39 compiled native-grid VoiceOver checks and 37 compiled AreaList checks. Recording exposed an early checkbox-caption sample in the test; eleven repeated activations confirmed asynchronous speech, eight after an initially stale caption. The driver now observes for up to five seconds without replaying input or moving focus. [Evidence](../../../validation/checkbox-speech-observation.json). Version 0.19.7 changes packaged wording and this test, with no provider behavior change.
 
+## Action policy (`AllowActions`) in 0.43.0
+
+The `AllowActions` preference (`all` | `assistive-only` | `off`, overridable via `AXB_ALLOW_ACTIONS`) enforces read-only or assistive-only operation across bridge sessions, grids, generic forms, message dialogs, editors and progress windows while keeping `AXEnabled`, tree reads and `AXObserver` notifications intact. `NativeProviderTests` (`AllowActionsTest`, 21 checks) and `test_activation_fixture.py` (20 live compiled 4D 20.8 checks) pass.
+
 ## Grid row and highlight-set robustness in 0.42.2
 
 A collection list box row that is not an object, or a binding whose source is gone or shorter than the list box, reads "Row is unavailable" instead of raising -20007; `test_grid_row.py` passes 16 checks in interpreted and compiled 4D 20.8 desktop. A classic list box naming a highlight set the host never creates publishes its window and rows; the `--missing-highlight` selection fixture passes in both modes and fails on 0.42.1 ("Classic table missing"). Two existing fixture failures reproduce identically on 0.42.1 and remain open: `test_selection_fixture.py --run --compiled` passes only on its first run after preparation ("Expected cell value did not load: Record 0600" on reruns), and the `--collection --cell-controls` grid fixture fails "hidden identity and decorative columns stay out of readable columns".
