@@ -2499,6 +2499,10 @@ static void LightAnswersTest(void) {
     AXBDrawnTextRecordForTesting(name, @[@"Grace"]);
     usleep(30000);
     Check([[input accessibilityValue] isEqual:@"Grace"], "an element held reads what is drawn now");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    Check([[input accessibilityAttributeValue:@"AXBValueComplete"] isEqual:@NO], "a value known only from its drawing is not claimed whole");
+#pragma clang diagnostic pop
     [window orderOut:nil]; Pump();
     usleep(30000);
     Check([[input accessibilityIdentifier] isEqual:@"axb/customer.main/inputName"] && [[input accessibilityValue] isEqual:@"Grace"], "an element held keeps its last facts once its window is gone");

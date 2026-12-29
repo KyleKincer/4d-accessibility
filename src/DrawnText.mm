@@ -237,6 +237,10 @@ static CGImageRef ObservedImageCreate(CGContextRef context) {
     return image;
 }
 
+// Marks a layer whose newest image holds no text while the table keeps its last: 4D drew it empty.
+// Kept on the layer itself, which needs no reference to it.
+static char DrawnBlankKey;
+
 // Record the text of a layer's new contents. Contents without drawn text clear the
 // layer's previous text, so an emptied field does not keep its old value.
 static void RecordContents(CALayer *layer, id contents) {
@@ -247,6 +251,8 @@ static void RecordContents(CALayer *layer, id contents) {
         AXBTableGuard guard;
         names = ObservedNames;
         NSArray *texts = contents ? [ImageText objectForKey:contents] : nil;
+        if (texts) objc_setAssociatedObject(layer, &DrawnBlankKey, nil, OBJC_ASSOCIATION_RETAIN);
+        else if (name && contents && [LayerText objectForKey:layer]) objc_setAssociatedObject(layer, &DrawnBlankKey, @YES, OBJC_ASSOCIATION_RETAIN);
         if (texts) {
             [LayerText setObject:texts forKey:layer];
             NSDictionary *origins = [ImageOrigins objectForKey:contents];
@@ -504,6 +510,7 @@ static NSArray<NSValue *> *OriginsOf(CALayer *layer, BOOL themed) {
     return origins;
 }
 
+BOOL AXBDrawnBlank(CALayer *layer) { return layer && objc_getAssociatedObject(layer, &DrawnBlankKey) != nil; }
 NSArray<NSString *> *AXBDrawnTextForLayer(CALayer *layer) { return TextsOf(layer, NO); }
 NSArray<NSValue *> *AXBDrawnTextOriginsForLayer(CALayer *layer) { return OriginsOf(layer, NO); }
 NSArray<NSString *> *AXBDrawnTextWithThemedForLayer(CALayer *layer) { return TextsOf(layer, YES); }

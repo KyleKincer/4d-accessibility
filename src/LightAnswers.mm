@@ -177,8 +177,10 @@ static id CloseObserver;
 @property(nonatomic, copy) NSArray<NSString *> *layerPath;
 @property(nonatomic, copy) NSDictionary *facts;
 @property(nonatomic) NSTimeInterval readAt;
-// The whole text of the field from 4D's editor, last read while it had the focus.
-@property(nonatomic, copy) NSString *editorText;
+// The whole text of the field from 4D's editor, last read while it had the focus, with what 4D
+// drew of it then and when that was.
+@property(nonatomic, copy) NSString *editorText, *editorDrawn;
+@property(nonatomic) NSTimeInterval editorAt;
 // Once a field has drawn a password's marks, it never reports a value again.
 @property(nonatomic) BOOL secure;
 - (void)refresh;
@@ -203,13 +205,17 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 - (void)adopt:(NSDictionary *)facts {
     if ([facts[@"secure"] boolValue]) self.secure = YES;
     NSMutableDictionary *kept = [facts mutableCopy];
-    if (self.secure) { self.editorText = nil; [kept removeObjectForKey:@"value"]; [kept removeObjectForKey:@"complete"]; }
-    else if ([facts[@"complete"] boolValue]) self.editorText = facts[@"value"];
-    else if (self.editorText.length) {
-        // 4D draws only the part of a long value that fits: the editor held the rest.
-        NSString *drawn = facts[@"value"];
-        if ([drawn isKindOfClass:NSString.class] && drawn.length && [self.editorText containsString:drawn]) { kept[@"value"] = self.editorText; kept[@"complete"] = @YES; }
-        else self.editorText = nil;
+    if (self.secure) { self.editorText = self.editorDrawn = nil; [kept removeObjectForKey:@"drawn"]; [kept removeObjectForKey:@"value"]; [kept removeObjectForKey:@"complete"]; }
+    else if ([facts[@"complete"] boolValue]) {
+        self.editorText = facts[@"value"]; self.editorDrawn = facts[@"drawn"];
+        self.editorAt = NSProcessInfo.processInfo.systemUptime;
+    } else if (self.editorText) {
+        // 4D draws only the part of a long value that fits: just after the focus leaves, the editor's
+        // text is still the whole of it, as long as 4D draws the same. Anything else, such as a
+        // handler's correction or another record, is a new value of which only the drawn part is known.
+        BOOL same = [self.editorDrawn isEqual:facts[@"drawn"]] && NSProcessInfo.processInfo.systemUptime - self.editorAt < 2;
+        if (same) { kept[@"value"] = self.editorText; kept[@"complete"] = @YES; }
+        else self.editorText = self.editorDrawn = nil;
     }
     self.facts = kept;
 }
@@ -335,11 +341,13 @@ static NSString *CaptionFor(CALayer *layer, NSRect area, CALayer *context, NSDic
 
 // The whole text of the focused field, from 4D's editor. It is used only where 4D already drew a
 // part of it: a password's editor holds the password, and what 4D drew tells it apart.
-static NSString *EditorText(NSWindow *window, NSString *drawn) {
+static NSString *EditorText(NSWindow *window, NSString *drawn, NSString *placeholder = nil) {
     id client = window.firstResponder;
-    if (!window.isKeyWindow || !drawn.length || DrawsMarks(drawn) || ![client conformsToProtocol:@protocol(NSTextInputClient)]) return nil;
+    if (!window.isKeyWindow || DrawsMarks(drawn) || ![client conformsToProtocol:@protocol(NSTextInputClient)]) return nil;
     if (![client respondsToSelector:@selector(attributedSubstringForProposedRange:actualRange:)] || [client hasMarkedText]) return nil;
     NSString *text = [[client attributedSubstringForProposedRange:NSMakeRange(0, 65536) actualRange:NULL] string];
+    // An empty field draws nothing, or its placeholder.
+    if (!drawn.length || [drawn isEqual:placeholder]) return text.length ? nil : @"";
     return [text containsString:drawn] ? text : nil;
 }
 
@@ -494,14 +502,16 @@ static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *ob
         }
     } else if ([type isEqual:@"input"] || [type isEqual:@"combo"]) {
         BOOL combo = [type isEqual:@"combo"];
+        if (AXBDrawnBlank(layer)) drawn = @"";
         facts[@"role"] = combo ? NSAccessibilityComboBoxRole : [info[@"multiline"] isEqual:@"yes"] ? NSAccessibilityTextAreaRole : NSAccessibilityTextFieldRole;
         NSString *placeholder = AXBGenericFormsPlain(info[@"placeholder"]);
         if (placeholder) facts[@"placeholder"] = placeholder;
         label = stored ?: CaptionFor(layer, area, context, objects) ?: placeholder ?: help ?: SourceName(info);
         if (NamesPassword(info, layer.name) || DrawsMarks(drawn)) { facts[@"secure"] = @YES; facts[@"role"] = NSAccessibilityTextFieldRole; }
         else {
-            NSString *whole = focused ? EditorText(place.window, drawn) : nil;
+            NSString *whole = focused ? EditorText(place.window, drawn, placeholder) : nil;
             facts[@"field"] = @YES;
+            facts[@"drawn"] = drawn;
             facts[@"value"] = whole ?: placeholder && [drawn isEqual:placeholder] ? whole ?: @"" : drawn;
             if (whole) facts[@"complete"] = @YES;
         }
@@ -681,7 +691,7 @@ static NSDictionary *MessageFacts(AXBPlace place, const NSPoint *point, BOOL *me
             if (DrawsMarks(drawn)) facts[@"secure"] = @YES;
             else {
                 NSString *whole = EditorText(place.window, drawn);
-                facts[@"field"] = @YES; facts[@"value"] = whole ?: drawn;
+                facts[@"field"] = @YES; facts[@"drawn"] = drawn; facts[@"value"] = whole ?: drawn;
                 if (whole) facts[@"complete"] = @YES;
             }
         } else if (chosen[@"label"] || drawn.length) facts[@"label"] = chosen[@"label"] ?: drawn;

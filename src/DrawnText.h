@@ -14,6 +14,9 @@ BOOL AXBDrawnTextInitialize(void);
 BOOL AXBDrawnTextAvailable(void);
 // The strings most recently drawn into this layer's contents, in drawing order, or nil.
 NSArray<NSString *> *AXBDrawnTextForLayer(CALayer *layer);
+// Whether 4D has since drawn this layer without any text: an emptied field. The strings above are
+// then its previous ones, unless the layer is observed.
+BOOL AXBDrawnBlank(CALayer *layer);
 // Where each of those strings was drawn, in the same order: the baseline origin of its
 // (first) line, or for themed text the left of its box at its middle, in the layer's points
 // from the top left of its image; nil if unknown.
