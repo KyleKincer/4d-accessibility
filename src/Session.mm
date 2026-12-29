@@ -52,7 +52,16 @@ static NSDictionary *ActionState(NSDictionary *snapshot, NSDictionary *action) {
     if (!target) return nil;
     NSMutableDictionary *dependencies = [NSMutableDictionary new];
     for (NSDictionary *node = target; node; node = nodes[node[@"parent"]]) {
-        dependencies[node[@"id"]] = node;
+        NSDictionary *state = node;
+        if (node[@"grid"][@"values"]) {
+            // Only names the host's last read of the rows. A cell's own value is guarded apart, so
+            // rows read again, as a client's reads before its action cause, change nothing here.
+            NSMutableDictionary *grid = [node[@"grid"] mutableCopy], *copy = [node mutableCopy];
+            [grid removeObjectForKey:@"values"];
+            copy[@"grid"] = grid;
+            state = copy;
+        }
+        dependencies[node[@"id"]] = state;
         if (node[@"labelledBy"]) dependencies[node[@"labelledBy"]] = nodes[node[@"labelledBy"]];
     }
     NSMutableArray *rows = [NSMutableArray new];

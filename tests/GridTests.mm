@@ -368,6 +368,13 @@ int main(void) {
             Check([held acceptPage:answer(again[0], @2, second) now:1.2] && !held.cacheSnapshot[@"pages"][0][@"values"], "the later page is stored without its serial");
             AXBWithoutClientReads(^{ (void)[held cellForRow:@"row-00000" column:@"column-0" now:1.3]; });
             Check(!held.hasQueuedRequests, "a page of the current read is current");
+            // An action queued on the grid still runs once the rows have been read again.
+            AXBSession *acting = [[AXBSession alloc] initWithIdentifier:@"values-test" windowID:1];
+            second[@"actions"] = @{@"select": @YES}; first[@"actions"] = @{@"select": @YES};
+            [acting exchange:@{@"snapshot": Snapshot(first, 1)} now:0];
+            Check([acting enqueueNode:@"grid" revision:@1 operation:@"gridSelect" value:@[@"row-00000"] now:0], "a selection is queued on the grid");
+            NSDictionary *acted = [acting exchange:@{@"snapshot": Snapshot(second, 2)} now:0.2];
+            Check(acted[@"action"] && !acted[@"result"], "rows read again do not void a queued action");
             second[@"values"] = @-1;
             Check(AXBValidateGrid(second) != nil, "an invalid value serial is rejected");
         }
