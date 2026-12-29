@@ -1041,7 +1041,8 @@ NSDictionary<NSString *, NSDictionary *> *AXBGenericFormsObjects(NSDictionary *d
 NSString *AXBGenericFormsPlain(id text) { return Plain(text); }
 NSString *AXBGenericFormsPictureName(id path) { return PictureName(path); }
 NSRect AXBGenericFormsObjectArea(CALayer *layer, NSDictionary *info) { return ObjectArea(layer, info ?: @{}); }
-NSNumber *AXBGenericFormsDrawnState(CALayer *layer, CGFloat inset) { return DrawnState(layer, inset); }
+// Read each time: the cache keeps layers weakly, and one of a closing window may be going away.
+NSNumber *AXBGenericFormsDrawnState(CALayer *layer, CGFloat inset) { return ReadDrawnState(layer, inset); }
 NSDictionary *AXBGenericFormsListbox(CALayer *layer, NSDictionary *info) { return ListboxModel(layer, info, ObjectArea(layer, info)); }
 NSArray<NSDictionary *> *AXBGenericFormsTabs(CALayer *layer, NSString *key) { return TabEntries(layer, key); }
 NSString *AXBGenericFormsFocusedObject(NSWindow *window, CALayer *form) { return RecordedFocus(window, form); }
