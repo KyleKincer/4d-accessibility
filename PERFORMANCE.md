@@ -138,6 +138,8 @@ The remaining requests all belong to the check of an unchanged form every 30 sec
 - one fetches the rows on screen again;
 - three or four are 4D's own. It sends one whenever the client's process handles an event, even one that runs no command, and one more on most checks whose purpose is not known.
 
+The number does not grow with the list: a check compares sets on the server and fetches only the rows on screen. Five to seven checks can fall within three minutes, so the budget limits each check to nine requests and allows none between checks.
+
 Nothing between the checks asks the server for anything. A client that reads values makes more requests: each value more than half a second old is fetched again. See [classic selections](skills/4d-accessibility/references/GRIDS.md#use-a-classic-current-or-named-selection) for when a list is read again.
 
 ## Reproduce

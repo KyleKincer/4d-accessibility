@@ -344,9 +344,10 @@ class ServerList:
 
 
 def requests(folder):
-    """What 4D Server's newest request log holds: how many requests it answered, in how many bursts
-    more than five seconds apart, and how many processes the client started, in all and to read a
-    list's rows."""
+    """What 4D Server's newest request log holds: how many requests it answered, and how many
+    processes the client started, in all and to read a list's rows. An unchanged form is checked
+    every 30 seconds: `checks` counts those, `maxPerCheck` is the most requests one of them made,
+    and `betweenChecks` counts every request that belongs to none."""
     def newest(pattern):
         paths = sorted(folder.glob(pattern), key=lambda path: path.stat().st_mtime)
         if not paths:
@@ -357,12 +358,22 @@ def requests(folder):
     answered = [r for r in newest("4DRequestsLogServer_*.txt") if len(r) > 5 and r[0].isdigit() and "INFO" not in r[3]]
     processes = [r[7].strip('"') for r in newest("4DRequestsLog_ProcessInfoServer_*.txt") if len(r) > 7 and r[0].isdigit()]
     times = [datetime.fromisoformat(row[1]) for row in answered]
-    bursts = sum(1 for i, at in enumerate(times) if i == 0 or (at - times[i - 1]).total_seconds() > 5)
+    # A check's requests come within a second; the next check starts at least 30 seconds later.
+    checks, between = [], 0
+    for at in times:
+        since = (at - checks[-1][0]).total_seconds() if checks else None
+        if since is None or since >= 29:
+            checks.append([at, 1])
+        elif since <= 3:
+            checks[-1][1] += 1
+        else:
+            between += 1
     kinds = {}
     for row in answered:
         name = f"{row[3].strip(chr(39))} {row[5]}"
         kinds[name] = kinds.get(name, 0) + 1
-    return {"requests": len(answered), "bursts": bursts, "processes": len(processes), "listReads": processes.count(READ_PROCESS), "kinds": kinds}
+    return {"requests": len(answered), "checks": len(checks), "maxPerCheck": max((n for _, n in checks), default=0),
+            "betweenChecks": between, "processes": len(processes), "listReads": processes.count(READ_PROCESS), "kinds": kinds}
 
 
 def measure(server, fixture, project, *, seconds=180, compiled=True, intel=False):

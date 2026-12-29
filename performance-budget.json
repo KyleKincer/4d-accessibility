@@ -1,5 +1,5 @@
 {
- "about": "Limits for measure_cost.py --check: the median of minimumRuns runs of each mode, on 4D 20.8 compiled, Apple Silicon. Dormant: the drop-in install before any accessibility client reads a window. Active: after a client reads the whole window, as VoiceOver does entering it. The large form has 600 buttons and a 2,000-row list box with no grid configuration, which the bridge must still expose as a full grid. CPU and pause limits sit about 15-25% above 0.41.0's measured cost. 0.41.0 had no grid for this list box (857 elements, read in 0.3 s); the read limits cover reading all ~14,600 elements of the full grid, rows, cells and their text, which 0.42.0 took over two minutes for, and memory allows for that grid. 0.42.0 failed every active limit. The server list is 500 records on a local 4D Server, idle for three minutes on a remote client: awake, it is never read again, and the server is asked only by the check every 30 seconds: six checks of at most nine requests, and none between them. Loosening a limit voids the performance receipt and needs a measured reason in the release notes.",
+ "about": "Limits for measure_cost.py --check: the median of minimumRuns runs of each mode, on 4D 20.8 compiled, Apple Silicon. Dormant: the drop-in install before any accessibility client reads a window. Active: after a client reads the whole window, as VoiceOver does entering it. The large form has 600 buttons and a 2,000-row list box with no grid configuration, which the bridge must still expose as a full grid. CPU and pause limits sit about 15-25% above 0.41.0's measured cost. 0.41.0 had no grid for this list box (857 elements, read in 0.3 s); the read limits cover reading all ~14,600 elements of the full grid, rows, cells and their text, which 0.42.0 took over two minutes for, and memory allows for that grid. 0.42.0 failed every active limit. The server list is 500 records on a local 4D Server, idle for three minutes on a remote client: awake, it is never read again, and the server is asked only by the check every 30 seconds, at most nine requests each time, and for nothing between checks. The limits are per check because five to seven checks can fall within the three minutes. Loosening a limit voids the performance receipt and needs a measured reason in the release notes.",
  "minimumRuns": 3,
  "duration": 30000,
  "modes": {
@@ -149,14 +149,17 @@
     "server.active.listReads": {
      "max": 0
     },
-    "server.active.bursts": {
-     "max": 6
+    "server.active.checks": {
+     "min": 5
+    },
+    "server.active.maxPerCheck": {
+     "max": 9
+    },
+    "server.active.betweenChecks": {
+     "max": 0
     },
     "server.active.wakeElements": {
      "min": 3000
-    },
-    "server.extraRequests": {
-     "max": 54
     }
    }
   }
