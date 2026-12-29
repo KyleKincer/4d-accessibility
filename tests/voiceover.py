@@ -151,15 +151,15 @@ class VoiceOver:
         def caption_shown():
             self.guard_owned_voiceover()
             try:
-                ax.capture_window(self.voiceover_pid, self.output / "initial-caption.png")
+                ax.capture_window(self.voiceover_pid, self.output / "initial-caption.png", panel=True)
                 return True
             except RuntimeError as error:
                 if str(error) != "The fixture has no onscreen window to capture":
                     raise
                 return False
-        # A caption panel that is on appears a moment after VoiceOver starts, with its first words.
-        # Toggling it before then would turn it off.
-        deadline = time.monotonic() + 6
+        # A caption panel that is on appears with VoiceOver's first words, 11 seconds after it was
+        # opened on one Mac. Toggling it before then would turn it off.
+        deadline = time.monotonic() + 20
         while not caption_shown():
             if time.monotonic() >= deadline:
                 self.key("f10", command=True, fn=True, capture=False)
@@ -250,7 +250,7 @@ class VoiceOver:
         self.guard()
         self.guard_owned_voiceover()
         image = self.output / f"step-{len(self.steps):03}.png"
-        ax.capture_window(self.voiceover_pid, image)
+        ax.capture_window(self.voiceover_pid, image, panel=True)
         return " ".join(subprocess.check_output([str(self.ocr), str(image)], text=True).split())
 
     def guard_owned_voiceover(self):
@@ -261,7 +261,7 @@ class VoiceOver:
         def hidden():
             self.guard_owned_voiceover()
             try:
-                ax.capture_window(self.voiceover_pid, self.output / "caption-restoration.png")
+                ax.capture_window(self.voiceover_pid, self.output / "caption-restoration.png", panel=True)
             except RuntimeError as error:
                 if str(error) == "The fixture has no onscreen window to capture":
                     return True
