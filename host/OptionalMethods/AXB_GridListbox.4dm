@@ -592,6 +592,9 @@ If ($state.compactRows=Null)
 End if
 $descriptor:=New object("generation"; $state.generation; "order"; $state.order; "rows"; $rows; "columns"; $columns; "selected"; $selected; "visible"; $visible; "frames"; $frames; "headers"; $headers; "disabled"; $disabled; "unselectable"; $unselectable)
 $descriptor.headerHeight:=$headerHeight
+If ($binding.values#Null)
+ $descriptor.values:=$binding.values
+End if
 $descriptor.uneditable:=$uneditable
 If ($columns.length>0)
  If ($rowGeometry#Null)

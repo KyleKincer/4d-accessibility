@@ -231,6 +231,9 @@ $descriptor:=New object("generation"; $state.generation; "order"; $state.order; 
 If ($columns.length>0)
  $descriptor.layout:=New object("rows"; $rowLayout; "columns"; $columnLayout)
 End if
+If ($binding.values#Null)
+ $descriptor.values:=$binding.values
+End if
 $state.descriptor:=$descriptor
 $state.valid:=True
 $node.grid:=$descriptor

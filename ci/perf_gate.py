@@ -24,7 +24,7 @@ RECEIPT = ROOT / "validation/performance-receipt.json"
 # What can change the bridge's cost, or how it is measured and judged. Documentation, release
 # notes, VERSION, tests and other validation records cannot, so editing them keeps a receipt.
 SOURCES = ("src/", "host/", "vendor/", "build.py", "build_component.py", "install_host_methods.py",
-           "manifest.json", "VERSION", "measure_cost.py", "package_release.py", "performance-budget.json",
+           "manifest.json", "VERSION", "measure_cost.py", "server_list_fixture.py", "package_release.py", "performance-budget.json",
            "tests/mac_ax.py", "tests/fixture_desktop.py", "tests/ReadScreen.swift")
 
 

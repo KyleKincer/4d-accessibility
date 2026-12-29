@@ -338,6 +338,40 @@ int main(void) {
         (void)[grid cellForRow:@"row-49999" column:@"column-23" now:2];
         Check([grid takeRequestsAtTime:2].count == 1, "stale cached values request refresh while remaining readable");
 
+        // A host that asks whether a client wants values reads its database for a client, not for
+        // the bridge's own warming of the cells on screen.
+        {
+            NSMutableDictionary *first = [descriptor mutableCopy]; first[@"values"] = @1;
+            AXBGrid *held = [[AXBGrid alloc] initWithNode:@"grid" descriptor:first];
+            NSDictionary *(^answer)(NSDictionary *, NSNumber *, NSDictionary *) = ^(NSDictionary *request, NSNumber *serial, NSDictionary *from) {
+                NSMutableDictionary *page = [Page(request, from) mutableCopy]; page[@"values"] = serial; return (NSDictionary *)page;
+            };
+            Check(![held admitClientRequests], "no client has asked yet");
+            AXBWithoutClientReads(^{ (void)[held cellForRow:@"row-00000" column:@"column-0" now:0]; });
+            Check(![held admitClientRequests], "warming visible cells is not a client's request");
+            NSArray *warm = [held takeRequestsAtTime:0];
+            Check(warm.count == 1 && [held acceptPage:answer(warm[0], @1, first) now:0], "warming still reads its page");
+            (void)[held cellForRow:@"row-00000" column:@"column-0" now:0.4];
+            Check(![held admitClientRequests] && !held.hasQueuedRequests, "a value read under half a second ago is current for a client");
+            (void)[held cellForRow:@"row-00000" column:@"column-0" now:1];
+            Check([held takeRequestsAtTime:1].count == 0 && held.hasQueuedRequests, "a client's request the host does not know of yet waits");
+            Check([held admitClientRequests] && ![held admitClientRequests], "a client's request for an old value is reported once");
+            NSArray *asked = [held takeRequestsAtTime:1];
+            Check(asked.count == 1, "a reported request is taken");
+            NSMutableDictionary *second = [first mutableCopy]; second[@"values"] = @2;
+            [held update:second];
+            Check([held cachedCellForRow:@"row-00000" column:@"column-0"] != nil, "rows read again keep their earlier values readable");
+            Check([held acceptPage:answer(asked[0], @1, first) now:1], "a page of the earlier read is accepted");
+            AXBWithoutClientReads(^{ (void)[held cellForRow:@"row-00000" column:@"column-0" now:1.1]; });
+            NSArray *again = [held takeRequestsAtTime:1.1];
+            Check(again.count == 1, "a page of the earlier read is due again at once");
+            Check([held acceptPage:answer(again[0], @2, second) now:1.2] && !held.cacheSnapshot[@"pages"][0][@"values"], "the later page is stored without its serial");
+            AXBWithoutClientReads(^{ (void)[held cellForRow:@"row-00000" column:@"column-0" now:1.3]; });
+            Check(!held.hasQueuedRequests, "a page of the current read is current");
+            second[@"values"] = @-1;
+            Check(AXBValidateGrid(second) != nil, "an invalid value serial is rejected");
+        }
+
         NSMutableDictionary *invalidPage = Copy(pages[0]);
         invalidPage[@"rows"][0][@"id"] = @"different-record";
         Check(![[session exchange:@{@"snapshot": snapshot, @"gridPages": @[invalidPage]} now:2][@"ok"] boolValue], "wrong row identity rejects a page atomically");

@@ -8,6 +8,8 @@ var $dataClass; $attribute; $pending; $latest; $column; $fieldInfo : Object
 var $records; $rawKeys; $readFields : Collection
 var $source; $value : Variant
 var $needed; $positional; $copied : Boolean
+var $registry : Object
+var $held : Text
 ARRAY LONGINT($recordNumbers; 0)
 $result:=New object("ok"; False; "message"; "Classic selection is loading"; "keys"; New collection; "selected"; New collection)
 $positional:=($options.positionalKeys=True)
@@ -98,6 +100,11 @@ If ($result.count#$records.length)
  return
 End if
 $signature:=Generate digest(JSON Stringify(New collection($tableNumber; $selectionName; $highlight; $records; $readFields)); SHA256 digest)
+// Keep the last read while nothing says its records or highlight set changed. What changes while
+// a read runs is read again once it ends.
+If (Not(AXB_SelectionCurrent($options; $state; $list; $signature; $highlight)))
+ $state.selectionStale:=True
+End if
 $pending:=$state.selectionRead
 If (($pending#Null) && ($pending.done=True))
  If ($pending.signature=$signature)
@@ -110,8 +117,12 @@ If (($pending#Null) && ($pending.done=True))
  End if
  $state.selectionRead:=Null
 End if
-If ($state.selectionRead=Null)
- $pending:=New shared object("done"; False; "signature"; $signature; "table"; $tableNumber; "records"; $records.copy(ck shared); "highlight"; "")
+If (($state.selectionRead=Null) & ($state.selectionStale=True))
+ $state.selectionStale:=False
+ $state.selectionSignature:=$signature
+ $state.selectionStarted:=Milliseconds
+ $state.selectionSerial:=Num($state.selectionSerial)+1
+ $pending:=New shared object("done"; False; "serial"; $state.selectionSerial; "signature"; $signature; "table"; $tableNumber; "records"; $records.copy(ck shared); "highlight"; "")
  If ($readFields#Null)
   Use ($pending)
    $pending.readFields:=$readFields.copy(ck shared; $pending)
@@ -128,6 +139,30 @@ If ($state.selectionRead=Null)
   Error:=0
   COPY SET($highlight; $pending.highlight)
   $copied:=(Error=0)
+  // The form's process keeps its own copy, to tell later whether the set still holds the same
+  // records. 4D compares only sets kept on the same machine: a "$" set stays on the client.
+  $held:=String($state.selectionHeldName)
+  If ($held="")
+   $held:=Choose(Position("$"; $highlight)=1; "$"; "")+"AXB_Held_"+Generate UUID
+   $state.selectionHeldName:=$held
+   $registry:=Null
+   If (AXB_FormRoots#Null)
+    $registry:=AXB_FormRoots[String(Current form window)]
+   End if
+   If ($registry#Null)
+    If ($registry.heldSets=Null)
+     $registry.heldSets:=New collection
+    End if
+    $registry.heldSets.push($held)
+   End if
+  End if
+  $state.selectionHeld:=""
+  If ($copied)
+   COPY SET($highlight; $held)
+   If (Error=0)
+    $state.selectionHeld:=$held
+   End if
+  End if
   ON ERR CALL($previousError; ek local)
   If (Not($copied))
    Use ($pending)
@@ -154,6 +189,13 @@ If (($state.selectionSource#Null) && ($pending#Null) && ($pending.signature=$sig
    $state.selectionSource:=$pending
   End if
   $state.selectionRead:=Null
+ End if
+End if
+If ($state.selectionRead#Null)
+ // Nothing redraws when a read ends: ask for the description that shows it. A read that takes
+ // over a minute waits for the periodic check instead.
+ If ((Abs(Milliseconds-Num($state.selectionStarted))<60000) && (AXB_FormRoots#Null) && (AXB_FormRoots[String(Current form window)]#Null))
+  AXB_FormRoots[String(Current form window)].describeAgain:=True
  End if
 End if
 $latest:=$state.selectionSource
@@ -204,6 +246,8 @@ Else
  $result.identity:=JSON Stringify(New collection("selection"; $tableNumber; $selectionName; $highlight; $keyProperty))
 End if
 $result.metaExpression:=""
+// Names this read: the plugin refreshes the values it holds from an earlier one.
+$result.values:=$latest.serial
 $result.source:=$source
 $result.dataClass:=$dataClass
 $result.table:=$tableNumber

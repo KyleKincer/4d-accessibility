@@ -38,6 +38,8 @@
 // a form shows otherwise redraws it. A true answer claims the changes so far.
 - (BOOL)claimRefreshWithSignificant:(uint64_t)significant minor:(uint64_t)minor changedAt:(NSTimeInterval)changedAt
                          settleUntil:(NSTimeInterval)settleUntil drawingObserved:(BOOL)drawingObserved now:(NSTimeInterval)now;
+// Whether a client asked any grid for values that may be outdated; admits those requests.
+- (BOOL)admitClientGridRequests;
 - (void)invalidate;
 @end
 

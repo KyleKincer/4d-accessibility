@@ -1467,7 +1467,7 @@ static void ScheduleRefresh(AXBSession *session, void *nativeWindow) {
                 }]];
             @synchronized(registryLock) { bindings[session.identifier][@"state"] = @"attached"; }
         }
-        [view refresh];
+        AXBWithoutClientReads(^{ [view refresh]; });
     });
 }
 
@@ -1719,10 +1719,14 @@ NSString *AXBTakeChanges(NSString *sessionID) {
         session.takenChanges = latest;
         session.takenStructure = structure;
         session.verificationDue = NO;
-        if (whole) return JSON(@{@"whole": @YES});
+        // `asked`: a client wants grid values that may be outdated. `observed`: whether 4D's
+        // drawing reports changes; without it, a host cannot tell an unchanged list from its names.
+        BOOL asked = [session admitClientGridRequests], observed = AXBDrawnTextAvailable();
+        if (whole) return JSON(@{@"whole": @YES, @"asked": @(asked), @"observed": @(observed)});
         // The backstop: a host that checks its objects a few at a time does so with the changed
         // names; an earlier host describes the whole form.
-        return JSON(verify ? @{@"whole": @YES, @"verify": @YES, @"names": names} : @{@"whole": @NO, @"names": names});
+        return JSON(verify ? @{@"whole": @YES, @"verify": @YES, @"asked": @(asked), @"observed": @YES, @"names": names}
+                           : @{@"whole": @NO, @"asked": @(asked), @"observed": @YES, @"names": names});
     }
 }
 

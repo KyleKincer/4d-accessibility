@@ -565,6 +565,13 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
         return [result copy];
     }
 }
+- (BOOL)admitClientGridRequests {
+    @synchronized(self) {
+        BOOL asked = NO;
+        for (AXBGrid *grid in _grids.allValues) if ([grid admitClientRequests]) asked = YES;
+        return asked;
+    }
+}
 - (AXBGrid *)gridForNode:(NSString *)nodeID { @synchronized(self) { return _grids[nodeID]; } }
 - (BOOL)claimRefreshWithSignificant:(uint64_t)significant minor:(uint64_t)minor changedAt:(NSTimeInterval)changedAt
                          settleUntil:(NSTimeInterval)settleUntil drawingObserved:(BOOL)drawingObserved now:(NSTimeInterval)now {

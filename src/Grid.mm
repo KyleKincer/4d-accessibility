@@ -228,6 +228,7 @@ NSString *AXBValidateGrid(id descriptor) {
         for (NSString *operation in descriptor[@"actions"]) if (![@[@"select", @"reveal", @"edit", @"disclose"] containsObject:operation] || !Bool(descriptor[@"actions"][operation])) return @"invalid grid capability";
         if (descriptor[@"actions"][@"disclose"] && !descriptor[@"outline"]) return @"disclosure requires an outline";
     }
+    if (descriptor[@"values"] && !Integer(descriptor[@"values"])) return @"invalid grid value serial";
     if (descriptor[@"selectionMode"] && ![@[@"none", @"single", @"multiple"] containsObject:descriptor[@"selectionMode"]]) return @"invalid grid selection mode";
     if (descriptor[@"focused"]) {
         id focused = descriptor[@"focused"];
@@ -310,6 +311,13 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
     return !bytes || bytes.length > CacheByteLimit ? @"grid page exceeds cache capacity" : nil;
 }
 
+// Main thread only: AppKit serves accessibility clients there, as the bridge refreshes there.
+static NSUInteger OwnReads;
+void AXBWithoutClientReads(void (^block)(void)) {
+    OwnReads++;
+    @try { block(); } @finally { OwnReads--; }
+}
+
 @implementation AXBGrid {
     NSString *_nodeID;
     NSDictionary *_descriptor;
@@ -317,6 +325,8 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
     NSMutableDictionary *_pages, *_requested;
     NSMutableArray *_recent;
     NSMutableOrderedSet *_queued;
+    NSMutableSet *_asked;  // Queued keys a client asked for that the host does not know of yet.
+    BOOL _admits;
     NSUInteger _cacheBytes;
     NSUInteger _cacheSerial;
     BOOL _active;
@@ -326,7 +336,7 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
     if ((self = [super init])) {
         _nodeID = [nodeID copy]; _active = YES;
         _pages = [NSMutableDictionary new]; _requested = [NSMutableDictionary new];
-        _recent = [NSMutableArray new]; _queued = [NSMutableOrderedSet new];
+        _recent = [NSMutableArray new]; _queued = [NSMutableOrderedSet new]; _asked = [NSMutableSet new];
         [self update:descriptor];
     }
     return self;
@@ -347,8 +357,14 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
         if (!_active) return;
         BOOL changed = ![_descriptor[@"generation"] isEqual:descriptor[@"generation"]] || ![_descriptor[@"order"] isEqual:descriptor[@"order"]];
         if (changed) {
-            [_pages removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects]; [_queued removeAllObjects]; _cacheBytes = 0;
+            [_pages removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; _cacheBytes = 0;
             _cacheSerial++;
+        } else if (descriptor[@"values"] && ![_descriptor[@"values"] isEqual:descriptor[@"values"]]) {
+            // The host read the rows again: its pages stay readable, but are due to be read again.
+            for (id key in _pages.allKeys) {
+                NSMutableDictionary *entry = [_pages[key] mutableCopy]; entry[@"time"] = @(-DBL_MAX);
+                _pages[key] = [entry copy];
+            }
         }
         if (![_descriptor[@"rows"] isEqual:descriptor[@"rows"]]) {
             NSMutableDictionary *indexes = [NSMutableDictionary new];
@@ -402,7 +418,10 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
         NSDictionary *cached = _pages[key];
         if (!cached || now - [cached[@"time"] doubleValue] > 0.5) {
             if (!_requested[key] || now - [_requested[key] doubleValue] > 3) {
-                if (_queued.count + _requested.count < RequestLimit) [_queued addObject:key];
+                if (_queued.count + _requested.count < RequestLimit) {
+                    [_queued addObject:key];
+                    if (!NSThread.isMainThread || !OwnReads) [_asked addObject:key];
+                }
             }
         }
         if (!cached) return nil;
@@ -414,17 +433,27 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
     @synchronized(self) {
         if (!_active) return @[];
         NSMutableArray *result = [NSMutableArray new];
+        NSMutableOrderedSet *kept = [NSMutableOrderedSet new];
         for (NSArray *key in _queued) {
+            if (_admits && [_asked containsObject:key]) { [kept addObject:key]; continue; }
             [result addObject:@{@"node": _nodeID, @"generation": _descriptor[@"generation"], @"order": _descriptor[@"order"],
                 @"row": key[0], @"column": key[1], @"rowCount": @(MIN(RowBatch, [_descriptor[@"rows"] count] - [key[0] unsignedIntegerValue])),
                 @"columnCount": @(MIN(ColumnBatch, [_descriptor[@"columns"] count] - [key[1] unsignedIntegerValue]))}];
             _requested[key] = @(now);
         }
-        [_queued removeAllObjects];
+        _queued = kept;
         return result;
     }
 }
 - (BOOL)hasQueuedRequests { @synchronized(self) { return _active && _queued.count > 0; } }
+- (BOOL)admitClientRequests {
+    @synchronized(self) {
+        _admits = YES;
+        BOOL asked = _active && _asked.count > 0;
+        [_asked removeAllObjects];
+        return asked;
+    }
+}
 - (BOOL)acceptPage:(NSDictionary *)page now:(NSTimeInterval)now {
     if (AXBValidateGridPage(page)) return NO;
     @synchronized(self) {
@@ -437,12 +466,17 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
         // Retain an immutable copy even when a test/embedded caller owns a
         // mutable page. Session callers already provide immutable JSON.
         page = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
+        // A page read before the rows were read again is shown until its replacement arrives.
+        BOOL outdated = _descriptor[@"values"] && page[@"values"] && ![page[@"values"] isEqual:_descriptor[@"values"]];
+        if (page[@"values"]) { NSMutableDictionary *plain = [page mutableCopy]; [plain removeObjectForKey:@"values"]; page = [plain copy]; }
         NSArray *key = [self pageKeyForRow:start column:column];
         if (![_pages[key][@"page"] isEqual:page]) _cacheSerial++;
         _cacheBytes -= [_pages[key][@"bytes"] unsignedIntegerValue];
-        _pages[key] = @{@"page": page, @"time": @(now), @"bytes": @(bytes.length)};
+        _pages[key] = @{@"page": page, @"time": @(outdated ? -DBL_MAX : now), @"bytes": @(bytes.length)};
         _cacheBytes += bytes.length;
-        [_requested removeObjectForKey:key]; [_queued removeObject:key];
+        [_requested removeObjectForKey:key];
+        // A client's request made since the host read this page still needs a fresh read.
+        if (![_asked containsObject:key]) [_queued removeObject:key];
         [_recent removeObject:key]; [_recent addObject:key];
         while (_pages.count > PageLimit || _cacheBytes > CacheByteLimit) {
             id oldest = _recent.firstObject;
@@ -454,7 +488,7 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
 }
 - (void)invalidate {
     @synchronized(self) {
-        _active = NO; [_pages removeAllObjects]; [_queued removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects];
+        _active = NO; [_pages removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects];
         _descriptor = nil; _rowIndexes = nil; _columnIndexes = nil; _outlineChildren = nil; _cacheBytes = 0;
     }
 }

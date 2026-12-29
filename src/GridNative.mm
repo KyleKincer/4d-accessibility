@@ -648,7 +648,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     // Refresh first: replacement may retire the initiating row/cell, which each
     // caller must check before constructing or queuing its request.
     if (![self.owner.publishedSnapshot[@"revision"] isEqual:self.owner.session.snapshot[@"revision"]])
-        [self.owner refresh];
+        AXBWithoutClientReads(^{ [self.owner refresh]; });
     return self.isAccessibilityElement;
 }
 - (AXBGridRow *)row:(NSString *)key {

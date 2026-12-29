@@ -14,6 +14,9 @@ records how long the form's process waited between ticks: work on that process, 
 bridge's polling, delays the next tick and so the user's next event. CPU time and memory are
 read from outside.
 
+With --check, a second project measures what an in-memory list cannot: a list box on 4D Server's
+records, on a remote client of a local 4D Server. See server_list_fixture.py.
+
 With --wake, an accessibility client reads the whole window before the idle and scroll phases,
 as VoiceOver would when it enters the window.
 """
@@ -439,6 +442,7 @@ def check(args, server):
     """Run every mode in the budget and judge each against it; optionally write the receipt."""
     sys.path.insert(0, str(ROOT / "ci"))
     import perf_gate
+    import server_list_fixture
     budget = json.loads(args.budget.read_text())
     repeat = max(args.repeat, budget.get("minimumRuns", 1))
     names = args.mode or list(budget["modes"])
@@ -459,11 +463,17 @@ def check(args, server):
     for name in names:
         mode = budget["modes"][name]
         if mode["variant"] not in fixtures:
-            fixtures[mode["variant"]] = prepare(server, mode["variant"], budget.get("duration", args.duration))
+            fixtures[mode["variant"]] = (server_list_fixture.prepare(server) if mode["variant"] == "server-list" else
+                                         prepare(server, mode["variant"], budget.get("duration", args.duration)))
         fixture, project = fixtures[mode["variant"]]
         reports = []
         for attempt in range(repeat):
-            report = measure(fixture, project, mode["variant"], mode["wake"], args.intel)
+            if mode["variant"] == "server-list":
+                report = {"server": server_list_fixture.measure(server, fixture, project, seconds=mode["seconds"], intel=args.intel),
+                          "nativeSha256": sha(fixture / "Plugins/AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge"),
+                          "componentSha256": sha(fixture / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}
+            else:
+                report = measure(fixture, project, mode["variant"], mode["wake"], args.intel)
             report["attempt"] = attempt + 1
             print(json.dumps({"mode": name, **report}), flush=True)
             reports.append(report)
@@ -491,7 +501,7 @@ def check(args, server):
             "application": f"4D {info.get('CFBundleShortVersionString', '?')} ({'Rosetta' if args.intel else subprocess.check_output(['uname', '-m'], text=True).strip()})",
             "macOS": subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip(),
             "modes": {name: {k: v for k, v in r.items() if k != "runs"} | {"runs": [
-                {key: run.get(key) for key in ("attempt", "phases", "latency", "openLargeMs", "startupSeconds", "nativeSha256", "componentSha256")}
+                {key: run.get(key) for key in ("attempt", "phases", "latency", "server", "openLargeMs", "startupSeconds", "nativeSha256", "componentSha256")}
                 for run in r["runs"]]} for name, r in results.items()},
         }
         perf_gate.RECEIPT.write_text(json.dumps(receipt, indent=1) + "\n")
@@ -520,8 +530,8 @@ def main():
         parser.error("Give --variant, or --check")
     if args.receipt and not args.check:
         parser.error("--receipt needs --check")
-    if subprocess.run(["pgrep", "-x", "4D"], capture_output=True).returncode == 0:
-        parser.error("Close 4D before measuring")
+    if any(subprocess.run(["pgrep", "-x", name], capture_output=True).returncode == 0 for name in ("4D", "4D Server")):
+        parser.error("Close 4D and 4D Server before measuring")
     if args.wake and not ax.trusted():
         parser.error("--wake needs Accessibility permission")
     verify_package(PACKAGE)
