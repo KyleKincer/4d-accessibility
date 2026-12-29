@@ -630,7 +630,7 @@ static NSDictionary *HitIn(AXBPlace place, CALayer *context, NSDictionary *objec
             CALayer *inner = AXBInternalSubformContext(layer);
             if (inner && depth < 8) {
                 NSArray *deeper = nil;
-                NSDictionary *hit = HitIn(place, inner, MatchSubform(inner, info)[@"objects"], AXBIdentifierAppend(base, @[info[@"automationKey"] ?: layer.name]), own,
+                NSDictionary *hit = HitIn(place, inner, MatchSubform(inner, info)[@"objects"], AXBIdentifierAppend(base, @[layer.name]), own,
                                           [inner convertPoint:point fromLayer:context], depth + 1, &deeper);
                 if (hit && ![hit[@"passive"] boolValue]) { *found = deeper; return hit; }
                 if (hit && !passive) { passive = hit; passivePath = deeper; }
@@ -685,7 +685,7 @@ static NSDictionary *DescribeIn(AXBPlace place, NSArray<NSString *> *path, BOOL 
         CALayer *inner = AXBInternalSubformContext(layer);
         if (!inner) return nil;
         NSDictionary *info = objects[path[i]];
-        base = AXBIdentifierAppend(base, @[info[@"automationKey"] ?: path[i]]);
+        base = AXBIdentifierAppend(base, @[path[i]]);
         objects = MatchSubform(inner, info)[@"objects"];
         context = inner;
     }

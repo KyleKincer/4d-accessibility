@@ -2427,7 +2427,7 @@ static void LightAnswersTest(void) {
         @"Button1": object(@"button", 20, 150, 24, 24, nil),
         @"btnEscape": object(@"button", 60, 150, 24, 24, @{@"display": @NO}),
         @"btn/Odd": object(@"button", 100, 150, 24, 24, @{@"axb": @{@"label": @"Odd one", @"automationKey": @"odd"}}),
-        @"part": object(@"subform", 20, 200, 110, 40, @{@"detailForm": @"Part"})};
+        @"part": object(@"subform", 20, 200, 110, 40, @{@"detailForm": @"Part", @"axb": @{@"automationKey": @"part_key"}})};
     NSDictionary *form = @{@"axb": @{@"automationKey": @"customer.main"}, @"pages": @[@{@"objects": objects}]};
     NSDictionary *part = @{@"pages": @[@{@"objects": @{@"btnGo": object(@"button", 5, 5, 40, 24, @{@"text": @"Go"})}}]};
     // Two forms only their names tell apart.
@@ -2475,7 +2475,7 @@ static void LightAnswersTest(void) {
           "a button nothing names still answers with its object's identifier");
     Check([[at(70, 160) accessibilityIdentifier] isEqual:@"axb/customer.main/btnEscape"], "so does a button that draws nothing");
     Check([[at(110, 160) accessibilityIdentifier] isEqual:@"axb/customer.main/odd"] && [[at(110, 160) accessibilityLabel] isEqual:@"Odd one"], "an object's automation key and stored label are used");
-    Check([[at(40, 215) accessibilityIdentifier] isEqual:@"axb/customer.main/part/btnGo"] && [[at(40, 215) accessibilityLabel] isEqual:@"Go"], "an object in a subform is found through it");
+    Check([[at(40, 215) accessibilityIdentifier] isEqual:@"axb/customer.main/part/btnGo"] && [[at(40, 215) accessibilityLabel] isEqual:@"Go"], "an object in a subform is found through it, under the subform's object name");
     Check(at(350, 280) == nil, "an empty background has no answer");
     Check(AXBLightElementAtPoint(NSMakePoint(NSMidX(window.frame), NSMaxY(window.frame) - 5)) == nil, "nor has the title bar");
     id secret = at(150, 88);
