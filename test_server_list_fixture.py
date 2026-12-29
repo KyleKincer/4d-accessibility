@@ -131,6 +131,18 @@ def main():
         report["idle"] = {"seconds": args.idle, **idle}
         allowed = int(args.idle // 30) + 1
         check(idle["listReads"] <= allowed, f"an idle list is read at most by the check every 30 seconds ({allowed})", **idle)
+
+        # The list's own selection still holds a record another client deleted. Whatever 4D makes
+        # of it, the reads stay bounded and the list recovers with its next selection.
+        run.do("delete:9", "other")
+        run.start_log()
+        text(0)
+        time.sleep(30)
+        deleted = run.stop_log()
+        check(deleted["listReads"] <= 8, "a record deleted elsewhere does not start endless reads", listReads=deleted["listReads"])
+        run.do("filter:20")
+        became("the list recovers once it no longer holds the deleted record", lambda: table().count("AXRows"), 19)
+        became("a record after the deleted one is readable", lambda: text(8), "Record 0010")
     report["passed"] = all(c["passed"] for c in checks)
     (BUILD / "server-list-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(("PASS: " if report["passed"] else "FAIL: ") + f"{sum(c['passed'] for c in checks)} of {len(checks)} server list checks")

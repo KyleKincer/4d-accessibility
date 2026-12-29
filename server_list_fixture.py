@@ -112,6 +112,11 @@ While (Not(Process aborted))
    SAVE RECORD([AXBLItem])
    UNLOAD RECORD([AXBLItem])
    ServerListDone($role)
+  : (Position("delete:"; $command)=1)
+   READ WRITE([AXBLItem])
+   QUERY([AXBLItem]; [AXBLItem]id=Num(Substring($command; 8)))
+   DELETE RECORD([AXBLItem])
+   ServerListDone($role)
   Else
    CALL FORM(Storage.list.window; "ServerListAct"; $command)
  End case

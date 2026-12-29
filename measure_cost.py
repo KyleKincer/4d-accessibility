@@ -224,12 +224,14 @@ def children(element):
     """An element's children as a client reads a long array: its count, then slices."""
     try:
         total = element.count("AXChildren")
+        result = []
+        for index in range(0, total, 500):
+            result.extend(x for x in (element.slice("AXChildren", index, min(500, total - index)) or []) if isinstance(x, ax.Element))
+        return result
     except RuntimeError:
+        # Replaced while it was read, as the first read's wake does. wake_read reads the window
+        # again until two reads agree.
         return []
-    result = []
-    for index in range(0, total, 500):
-        result.extend(x for x in (element.slice("AXChildren", index, min(500, total - index)) or []) if isinstance(x, ax.Element))
-    return result
 
 
 READ_LIMIT = 100000

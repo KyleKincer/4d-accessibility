@@ -21,8 +21,8 @@ If (Compare strings(String($state.selectionSignature); $signature; sk char codes
 End if
 $changes:=$registry.changes
 $age:=Abs(Milliseconds-Num($state.selectionStarted))
-If (($state.selectionError#Null) & ($age>=5000))
- // The last read failed: try again, but not at the rate of the descriptions.
+If ((Num($state.selectionFailures)>0) & (Num($state.selectionFailures)<=3) & ($age>=(500*Num($state.selectionFailures))))
+ // The last read failed: three more tries, each after a longer pause, then the periodic check's.
  return
 End if
 Case of

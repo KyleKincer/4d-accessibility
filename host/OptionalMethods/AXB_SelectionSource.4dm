@@ -199,6 +199,19 @@ If ($state.selectionRead#Null)
  End if
 End if
 $latest:=$state.selectionSource
+If (($state.selectionRead=Null) & (Num($state.selectionSerial)#Num($state.selectionJudged)))
+ // The last read has ended. One that failed, or found fewer records than the list shows, is
+ // tried again soon, as nothing may redraw to ask for it; see AXB_SelectionCurrent.
+ $state.selectionJudged:=$state.selectionSerial
+ If (($latest#Null) && ($latest.source.length=$latest.records.length))
+  $state.selectionFailures:=0
+ Else
+  $state.selectionFailures:=Num($state.selectionFailures)+1
+ End if
+End if
+If ((Num($state.selectionFailures)>0) & (Num($state.selectionFailures)<=3) && (AXB_FormRoots#Null) && (AXB_FormRoots[String(Current form window)]#Null))
+ AXB_FormRoots[String(Current form window)].describeAgain:=True
+End if
 If (($latest=Null) || ($latest.signature#$signature))
  If ($state.selectionError#Null)
   $result.message:="Classic selection read failed: "+$state.selectionError
