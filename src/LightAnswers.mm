@@ -129,7 +129,7 @@ static NSDictionary *MatchContext(CALayer *context) {
         std::vector<uint32_t> tied;
         for (const auto &vote : votes) if (vote.second == top) tied.push_back(vote.first);
         std::sort(tied.begin(), tied.end());
-        if (tied.size() <= 32) {
+        if (tied.size() <= 512) {
             NSMutableArray<NSDictionary *> *best = [NSMutableArray new];
             NSUInteger placed = 0;
             for (uint32_t form : tied) {

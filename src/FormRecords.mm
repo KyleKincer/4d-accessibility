@@ -17,12 +17,10 @@ static uintptr_t Pointer(uintptr_t address) {
 }
 
 static BOOL Named(uintptr_t string, NSString *name) {
-    int32_t length = 0;
     unichar characters[255];
-    uintptr_t text = 0;
-    if (!Read(string + 0x18, &length, sizeof length) || length != (int32_t)name.length || length <= 0 || length > 255) return NO;
-    if (!Read(string + 0x10, &text, sizeof text) || !Read(text, characters, length * sizeof(unichar))) return NO;
-    return [name isEqual:[NSString stringWithCharacters:characters length:(NSUInteger)length]];
+    struct { uintptr_t text; int32_t length; } held;
+    if (!Read(string + 0x10, &held, sizeof held) || held.length != (int32_t)name.length || held.length <= 0 || held.length > 255) return NO;
+    return Read(held.text, characters, held.length * sizeof(unichar)) && [name isEqual:[NSString stringWithCharacters:characters length:(NSUInteger)held.length]];
 }
 
 // The form a window shows: a virtual base of the record its view keeps.
@@ -71,21 +69,41 @@ static AXBRecord Resolve(NSWindow *window, NSArray<NSString *> *path, BOOL (^eac
     return record;
 }
 
+// The object a path leads to and its state. One answer asks for both the state and the scroll of
+// an object, so the last one found is used again for a few milliseconds, within that answer.
+static AXBRecord Found(NSWindow *window, NSArray<NSString *> *path, NSNumber **state) {
+    static NSInteger number;
+    static NSArray<NSString *> *last;
+    static AXBRecord found;
+    static NSNumber *enabled;
+    static NSTimeInterval at;
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (!last || now - at > 0.005 || number != window.windowNumber || ![last isEqual:path]) {
+        __block BOOL known = YES, on = YES;
+        found = Resolve(window, path, ^BOOL(AXBRecord part) {
+            uint8_t value = 0;
+            if (!Read(part.object + 0x174, &value, 1) || value > 1) known = NO;
+            on = on && value;
+            return YES;
+        });
+        enabled = found.object && known ? @(on) : nil;
+        number = window.windowNumber; last = [path copy]; at = NSProcessInfo.processInfo.systemUptime;
+    }
+    *state = enabled;
+    return found;
+}
+
 NSNumber *AXBRecordEnabled(NSWindow *window, NSArray<NSString *> *path) {
-    __block BOOL enabled = YES;
-    AXBRecord record = Resolve(window, path, ^BOOL(AXBRecord part) {
-        uint8_t state = 0;
-        if (!Read(part.object + 0x174, &state, 1) || state > 1) return NO;
-        enabled = enabled && state;
-        return YES;
-    });
+    NSNumber *enabled = nil;
+    AXBRecord record = NSThread.isMainThread ? Found(window, path, &enabled) : AXBRecord{0, 0};
     // 4D's own test leaves these kinds out: texts, lines and others that cannot be disabled.
     if (!record.object || (record.kind < 0x16 && (0x2FF5DDu >> record.kind & 1))) return nil;
-    return @(enabled);
+    return enabled;
 }
 
 NSNumber *AXBRecordScrollTop(NSWindow *window, NSArray<NSString *> *path) {
-    AXBRecord record = Resolve(window, path, nil);
+    NSNumber *enabled = nil;
+    AXBRecord record = NSThread.isMainThread ? Found(window, path, &enabled) : AXBRecord{0, 0};
     // The list's grid view, its first pane and the frame that scrolls in it.
     uintptr_t grid = record.object ? Pointer(record.object + 0x240) : 0, node = grid ? Pointer(grid + 0x230) : 0;
     for (int i = 0; node && i < 8; i++) {

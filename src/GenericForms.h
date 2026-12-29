@@ -21,7 +21,7 @@ BOOL AXBGenericFormsIsSuppressed(void);
 NSDictionary *AXBGenericListboxEntry(CALayer *layer, NSDictionary *info, NSString *key, NSString *label, NSString *objectName);
 // Parts of the description above for one object at a time, for LightAnswers: a definition's
 // objects by name; a caption that is plain text; a picture file's words; an object's own rectangle
-// in its layer; a checkbox's drawn state; a list box's drawn columns and rows; a tab control's
+// in its layer; a checkbox's drawn state; a list box's drawn columns and rows, without their selection; a tab control's
 // tabs; and the object 4D's form record names as holding the keyboard focus.
 NSDictionary<NSString *, NSDictionary *> *AXBGenericFormsObjects(NSDictionary *definition);
 NSString *AXBGenericFormsPlain(id text);

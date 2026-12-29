@@ -463,7 +463,7 @@ static NSArray<NSString *> *MatchTitles(NSArray<NSNumber *> *widths, NSArray<NSD
 // A list box's visible rows, rebuilt from where 4D draws each cell's text: a row per
 // baseline, each text in the column whose span holds it. Rows are selected with the mouse;
 // a selected row is filled with the accent color behind its first column's text.
-static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect object) {
+static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect object, BOOL states = YES) {
     NSMutableArray *defined = [NSMutableArray new];
     for (NSDictionary *column in info[@"columns"] ?: @[]) if (![column[@"hidden"] boolValue]) [defined addObject:column];
     NSMutableArray *columns = [NSMutableArray new];
@@ -599,7 +599,7 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
         NSRect area = NSMakeRect(NSMinX(object), bounds - line - height / 4, NSWidth(object), height);
         NSMutableDictionary *row = [@{@"cells": values, @"area": [NSValue valueWithRect:area]} mutableCopy];
         CGFloat first = [columns[0][@"x"] doubleValue];
-        NSNumber *selected = AccentFilled(layer, CGRectMake(first + 1, line - height * 0.6, 4, height * 0.4));
+        NSNumber *selected = !states ? nil : AccentFilled(layer, CGRectMake(first + 1, line - height * 0.6, 4, height * 0.4));
         if (selected) row[@"selected"] = selected;
         [rows addObject:row];
     }
@@ -1043,7 +1043,7 @@ NSString *AXBGenericFormsPictureName(id path) { return PictureName(path); }
 NSRect AXBGenericFormsObjectArea(CALayer *layer, NSDictionary *info) { return ObjectArea(layer, info ?: @{}); }
 // Read each time: the cache keeps layers weakly, and one of a closing window may be going away.
 NSNumber *AXBGenericFormsDrawnState(CALayer *layer, CGFloat inset) { return ReadDrawnState(layer, inset); }
-NSDictionary *AXBGenericFormsListbox(CALayer *layer, NSDictionary *info) { return ListboxModel(layer, info, ObjectArea(layer, info)); }
+NSDictionary *AXBGenericFormsListbox(CALayer *layer, NSDictionary *info) { return ListboxModel(layer, info, ObjectArea(layer, info), NO); }
 NSArray<NSDictionary *> *AXBGenericFormsTabs(CALayer *layer, NSString *key) { return TabEntries(layer, key); }
 NSString *AXBGenericFormsFocusedObject(NSWindow *window, CALayer *form) { return RecordedFocus(window, form); }
 
