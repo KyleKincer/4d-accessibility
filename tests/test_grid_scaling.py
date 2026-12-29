@@ -119,6 +119,13 @@ selection = code(source("AXB_SelectionSource"))
 check("AXB_GridPositions($state; \"selection\"" in selection and "For each ($key; $latest.selected)" in selection,
       "A positional classic selection reuses its keys and visits only highlighted records")
 
+check("If (($state.selectionRead=Null) & ($state.selectionStale=True))" in selection and "AXB_SelectionCurrent(" in selection
+      and selection.count('New process("AXB_SelectionRead"') == 1,
+      "A classic selection is read from the database only when its last read can be outdated, not on every description")
+current = code(source("AXB_SelectionCurrent"))
+for reason in ("$changes.action=True", "$changes.asked=True", "$changes.verify=True", "$state.selectionSignature", "DIFFERENCE("):
+    check(reason in current, f"A held selection is read again on {reason}")
+
 positions = code(source("AXB_GridPositions"))
 check("$cache.count=$count" in positions and "return $cache.value" in positions,
       "Positional keys are built once per grid and row count")

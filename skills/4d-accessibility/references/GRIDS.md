@@ -112,7 +112,11 @@ In the fixture, screenshot review confirms that the list box paints saved values
 
 Rows publish after a private read completes. Until then, including briefly after sorting or changing the rows, the table is disabled with `Classic selection is loading` and cell actions are rejected. Retained row identities survive ordinary sorting. A read failure appears in the table label as `Classic selection read failed: <error>: <method>: <line>`; it does not call `onError` or the application's error handler. The next refresh retries. Both loading and read failure produce `gridUnavailable` in coverage diagnostics; read the table label before changing the configuration. The configured label prefixes these messages, for example `Records: Classic selection is loading`.
 
-Each completed read starts another short-lived process and copies the highlight set. Selection feedback arrives after a later read and must fit the existing two-second confirmation deadline. The fixture covers 600 local records; measure larger selections before claiming acceptable performance.
+The last read is kept while the rows, their order, the highlight set and the list box's drawing are unchanged. The rows are read again, in a short-lived process, when any of those changes, during an action, when an accessibility client asks for a value more than half a second old, and on the check of an unchanged form every 30 seconds.
+
+An edit saved by another client redraws nothing on this one, so the bridge cannot see it happen. A client that asks for the value first gets the held one, then the new one from the read its request starts. If no client asks, the 30-second check finds the edit, so allow 30 seconds plus the read. The bridge does not poll the server more often than that.
+
+Selection feedback arrives after a later read and must fit the existing two-second confirmation deadline. The fixture covers 600 local records; measure larger selections before claiming acceptable performance.
 
 ## Gate loading and record changes
 
