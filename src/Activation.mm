@@ -334,6 +334,8 @@ static NSString *HooksSetting(void) {
 
 void AXBHooksConfigure(unsigned int version) { Version = version & 0xFFFF; }
 
+unsigned int AXBHostVersion(void) { return Version; }
+
 BOOL AXBHooksAllowed(void) {
     NSString *setting = HooksSetting();
     if ([setting isEqual:@"on"]) return YES;

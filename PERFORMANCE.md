@@ -31,7 +31,7 @@ defaults delete io.github.kylekincer.4d-accessibility Activation   # back to aut
 
 A configuration profile can manage the same domain and key. The `AXB_ACTIVATION` environment variable overrides the setting for one 4D process, for tests and diagnosis. Restart 4D after changing the mode.
 
-`AXB Status` ends with the 4D version, whether the plugin observes 4D's drawing, the action policy, and the mode and state: for example `4D 20.8; hooks not installed; actions all; auto; dormant` or `4D 20.8; hooks installed; actions off; auto; active; accessibility client`. `AXB Active` returns 1 when the process is active.
+`AXB Status` ends with the 4D version, whether the plugin observes 4D's drawing, the action policy, and the mode and state: for example `4D 20.8; hooks not installed; actions all; light answers off; auto; dormant` or `4D 20.8; hooks installed; actions off; light answers on; auto; active; accessibility client`. `AXB Active` returns 1 when the process is active.
 
 ### Allowing actions
 
@@ -50,6 +50,40 @@ defaults delete io.github.kylekincer.4d-accessibility AllowActions   # back to a
 ```
 
 A configuration profile can manage the same domain and key, and the `AXB_ALLOW_ACTIONS` environment variable overrides the setting for one 4D process. Restart 4D after changing the setting.
+
+### Light answers while dormant
+
+macOS lets any accessibility client ask an application two simple questions: which element is at a point, and which has the keyboard focus. A dormant process answers both itself, without waking the bridge. Automation tools and agents that only need to know what was clicked or typed into can use these answers in place of the full tree. They come from the layers 4D draws, the text it drew into them, the project's form definitions and 4D's own records of the form. They run no 4D code and ask 4D Server for nothing.
+
+A client finds out through the `AXBLightAnswers` attribute of the application element, which reads no window:
+
+| Value | Meaning |
+| --- | --- |
+| absent (an error) | Not supported, or turned off. Do not hit-test: it can wake the bridge |
+| 0 | Supported, while the index of the project's forms loads. The first read starts it |
+| 1 | Ready |
+| 2 | The bridge is active, and answers in full instead |
+
+The value can change while 4D runs, so read it before each question.
+
+- **What an answer holds.** Role, identifier, label (`AXDescription`), help, placeholder, value and frame. Identifiers are the bridge's own: `axb/<form>/<subform>/<object>`, with automation keys where the definitions have them. A button nothing names still has its identifier. When two forms cannot be told apart, the form's segment is `form`. `AXEnabled` is present only where 4D's record says.
+- **Lists.** A point on a drawn row answers with its cell, `<list>/cell/<row>/<column>`, and the text drawn there. The row is its place in the list where that is known; otherwise the identifier is `<list>/visible/<row>/<column>`, with its place on screen. A list with row keys of its own always answers with `visible`. AreaList Pro areas and list subforms answer as a whole.
+- **Passwords.** A field that draws a password's marks, or is named for a password, has the subrole `AXSecureTextField` and no value.
+- **Cut-off text.** 4D draws only the part of a long value that fits. `AXBValueComplete` is 1 when a field's value is its whole text, as while it has the focus, and 0 when only the drawn part is known.
+- **Messages.** In a standard alert, confirm or request window, the focused element is the Request field or the default button, and every control's help is the message.
+- **Notifications.** While a client observes the application, changes of the focused element and of its value are posted, checked ten times a second. Nothing is checked without an observer.
+- **Windows.** An answer is an element of the plugin's own and leads to no window. Over a title bar, an empty background or a closing window there is no answer. An element a client holds keeps its last facts after its window closes.
+
+Reading a window's children still wakes the bridge, and VoiceOver and Switch Control still start it, as before. For a second after a client wakes it, the two questions still get light answers. The full bridge's answers can include windows, so a client that must not receive one reads the attribute first.
+
+The `LightAnswers` setting turns them off:
+
+```sh
+defaults write io.github.kylekincer.4d-accessibility LightAnswers -string off
+defaults delete io.github.kylekincer.4d-accessibility LightAnswers   # back on
+```
+
+The `AXB_LIGHT_ANSWERS` environment variable overrides the setting for one process. Restart 4D after changing it. They are also off while `Activation` is `off`, and wherever the plugin does not observe 4D's drawing. The enabled state and a scrolled list's row numbers are read only on 4D 20.8, the version they were checked on.
 
 ### Observing 4D's drawing
 

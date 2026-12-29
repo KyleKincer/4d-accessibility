@@ -45,6 +45,8 @@ BOOL AXBRunOnMainAndWait(dispatch_block_t block, NSTimeInterval timeout);
 // Call once at load with PA_Get4DVersion's value.
 void AXBHooksConfigure(unsigned int version);
 BOOL AXBHooksAllowed(void);
+// The version given above; 0 when unknown.
+unsigned int AXBHostVersion(void);
 void AXBHooksNoteInstalled(void);
 // For diagnostics: for example "4D 20.8; hooks installed" or "4D 21.0; hooks withheld".
 NSString *AXBHooksDescription(void);

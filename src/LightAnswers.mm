@@ -2,6 +2,7 @@
 #import "Activation.h"
 #import "DrawnText.h"
 #import "FormCatalog.h"
+#import "FormRecords.h"
 #import "GenericForms.h"
 #import "Identifiers.h"
 #import "InternalForms.h"
@@ -226,11 +227,13 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 - (NSString *)accessibilityPlaceholderValue { return self.facts[@"placeholder"]; }
 - (id)accessibilityValue { [self refresh]; return self.facts[@"value"]; }
 - (NSRect)accessibilityFrame { return [self.facts[@"frame"] rectValue]; }
-- (BOOL)isAccessibilityEnabled { return ![self.facts[@"disabled"] boolValue]; }
+// Left out where it is not known, rather than claimed.
+- (BOOL)isAccessibilityEnabled { return [self.facts[@"enabled"] boolValue]; }
 - (BOOL)isAccessibilityFocused { return AXBLightFocusedElement() == self; }
 - (BOOL)accessibilityShouldSendNotification:(NSString *)notification { (void)notification; NotificationWanted = true; return YES; }
 // These answers only describe: acting on a control wakes the bridge first.
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(isAccessibilityEnabled) && !self.facts[@"enabled"]) return NO;
     if (selector == @selector(accessibilityPerformPress) || selector == @selector(setAccessibilityValue:) || selector == @selector(setAccessibilityFocused:)) return NO;
     return [super isAccessibilitySelectorAllowed:selector];
 }
@@ -238,10 +241,12 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #pragma clang diagnostic ignored "-Wdeprecated-implementations"
 - (NSArray *)accessibilityAttributeNames {
-    NSArray *names = [super accessibilityAttributeNames];
+    NSMutableArray *names = [[super accessibilityAttributeNames] mutableCopy];
+    if (!self.facts[@"enabled"]) [names removeObject:NSAccessibilityEnabledAttribute];
     return self.facts[@"complete"] || [self.facts[@"field"] boolValue] ? [names arrayByAddingObject:@"AXBValueComplete"] : names;
 }
 - (id)accessibilityAttributeValue:(NSString *)attribute {
+    if ([attribute isEqual:NSAccessibilityEnabledAttribute] && !self.facts[@"enabled"]) return nil;
     if ([attribute isEqual:@"AXBValueComplete"]) { [self refresh]; return self.secure || ![self.facts[@"field"] boolValue] ? nil : @([self.facts[@"complete"] boolValue]); }
     return [super accessibilityAttributeValue:attribute];
 }
@@ -366,62 +371,109 @@ static NSArray<NSString *> *ColumnKeys(NSArray<NSDictionary *> *drawn, NSArray<N
     return keys;
 }
 
-// Whether a list box shows its first row: it has no vertical scroll bar, or the thumb 4D draws in
-// it is at the top. Only then is a row's place on screen its place in the list.
-static BOOL AtTop(CALayer *layer, AXBInternalFormOverlay *reader) {
-    CALayer *bar = AXBInternalFormChild(layer, @"vertical_scrollbar");
-    if (!bar || bar.hidden) return YES;
-    CGFloat top = 0, bottom = 1;
-    if (![reader thumbOfLayer:layer top:&top bottom:&bottom]) return NO;
-    return top <= 0.001;
+// The rows a list box draws, each once: cells in different fonts sit a point or two apart on one
+// row, and read as rows of their own. Each is its top edge and its cells' texts.
+static NSArray<NSDictionary *> *MergedRows(NSArray<NSDictionary *> *rows) {
+    NSMutableArray<NSDictionary *> *merged = [NSMutableArray new];
+    for (NSDictionary *row in rows) {
+        CGFloat top = NSMaxY([row[@"area"] rectValue]);
+        NSDictionary *last = merged.lastObject;
+        if (!last || [last[@"top"] doubleValue] - top > 5) { [merged addObject:@{@"top": @(top), @"cells": row[@"cells"]}]; continue; }
+        NSMutableArray *cells = [NSMutableArray new];
+        [(NSArray *)last[@"cells"] enumerateObjectsUsingBlock:^(NSString *text, NSUInteger i, BOOL *stop) {
+            (void)stop;
+            NSString *more = i < [row[@"cells"] count] ? row[@"cells"][i] : @"";
+            [cells addObject:text.length && more.length ? [NSString stringWithFormat:@"%@ %@", text, more] : text.length ? text : more];
+        }];
+        [merged removeLastObject];
+        [merged addObject:@{@"top": last[@"top"], @"cells": cells}];
+    }
+    return merged;
+}
+
+// The distance from one row to the next, measured over all of them. 0 when rows differ in height,
+// or only one is drawn.
+static CGFloat RowPitch(NSArray<NSDictionary *> *rows) {
+    CGFloat least = 0, first = [rows.firstObject[@"top"] doubleValue], span = first - [rows.lastObject[@"top"] doubleValue];
+    for (NSUInteger i = 1; i < rows.count; i++) {
+        CGFloat step = [rows[i - 1][@"top"] doubleValue] - [rows[i][@"top"] doubleValue];
+        if (!least || step < least) least = step;
+    }
+    if (!least) return 0;
+    // The least step can be short by the point or two that fonts differ: whole rows make up the span.
+    for (CGFloat guess = least; guess <= least + 4; guess += 0.5) {
+        CGFloat pitch = span / MAX(1, round(span / guess));
+        BOOL even = YES;
+        for (NSDictionary *row in rows) {
+            CGFloat place = (first - [row[@"top"] doubleValue]) / pitch;
+            even = even && fabs(place - round(place)) * pitch <= 2;
+        }
+        // 4D's rows are whole points high.
+        if (even && fabs(pitch - round(pitch)) * rows.count < 4) return round(pitch);
+    }
+    return 0;
 }
 
 // The cell of a list box at a point, in the bridge's grid identifiers; nil when no row or column
 // is certain there.
-static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, AXBInternalFormOverlay *reader) {
+static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, NSNumber *scrolled) {
     NSRect object = ObjectRect(layer, info);
     NSMutableDictionary *sized = [info mutableCopy];
     sized[@"width"] = @(NSWidth(object)); sized[@"height"] = @(NSHeight(object));
     NSDictionary *model = AXBGenericFormsListbox(layer, sized);
-    NSArray<NSDictionary *> *columns = model[@"columns"], *rows = model[@"rows"];
+    NSArray<NSDictionary *> *columns = model[@"columns"], *rows = MergedRows(model[@"rows"]);
     if (!rows.count) return nil;
-    NSUInteger column = NSNotFound, row = NSNotFound;
+    NSUInteger column = NSNotFound;
     for (NSUInteger i = 0; i < columns.count; i++) {
         CGFloat x = [columns[i][@"x"] doubleValue];
         if (point.x >= x && point.x < x + [columns[i][@"width"] doubleValue]) column = i;
     }
-    NSRect first = [rows.firstObject[@"area"] rectValue], header = [model[@"header"] rectValue];
-    for (NSUInteger i = 0; i < rows.count; i++) if (point.y >= NSMinY([rows[i][@"area"] rectValue]) && point.y < NSMaxY([rows[i][@"area"] rectValue])) row = i;
     if (column == NSNotFound) return nil;
     NSMutableArray<NSDictionary *> *defined = [NSMutableArray new];
     for (NSDictionary *item in info[@"columns"]) if (![item[@"hidden"] boolValue]) [defined addObject:item];
     NSString *key = ColumnKeys(columns, defined)[column];
     if (!key.length) return nil;
-    if (row == NSNotFound) {
-        if (NSHeight(header) > 0 && point.y > NSMaxY(first)) return @{@"identifier": AXBIdentifierAppend(table, @[@"header", key]), @"role": NSAccessibilityButtonRole,
-                                                                      @"label": columns[column][@"header"], @"area": [NSValue valueWithRect:NSMakeRect([columns[column][@"x"] doubleValue], NSMinY(header), [columns[column][@"width"] doubleValue], NSHeight(header))]};
-        return nil;
-    }
-    NSRect area = [rows[row][@"area"] rectValue];
-    // Rows that draw no text leave a gap: count rows by their height, not by those found.
-    NSInteger place = lround((NSMinY(first) - NSMinY(area)) / NSHeight(area)) + 1;
-    // The first row must be the one just below the titles.
+    CGFloat x = [columns[column][@"x"] doubleValue], width = [columns[column][@"width"] doubleValue];
     CGFloat band = [info[@"headerHeight"] doubleValue];
     if (band <= 0 && ![info[@"showHeaders"] isEqual:@NO]) band = 22;
-    NSInteger skipped = MAX(0, lround((NSMaxY(object) - band - NSMaxY(first)) / NSHeight(first)));
-    place += skipped;
+    CGFloat body = NSMaxY(object) - band;
+    if (band > 0 && point.y >= body)
+        return @{@"identifier": AXBIdentifierAppend(table, @[@"header", key]), @"role": NSAccessibilityButtonRole, @"label": columns[column][@"header"],
+                 @"area": [NSValue valueWithRect:NSMakeRect(x, body, width, band)]};
+    CGFloat pitch = RowPitch(rows);
+    BOOL single = rows.count == 1;
+    if (single) pitch = NSHeight([[model[@"rows"] firstObject][@"area"] rectValue]);
+    if (!pitch) return nil; // Rows of several heights: which one is there is not certain.
+    // The drawn row there, and its place on screen. Rows that draw no text leave a gap, so places
+    // are counted by distance, not by the rows found.
+    NSDictionary *drawn = nil;
+    for (NSDictionary *row in rows) {
+        CGFloat edge = [row[@"top"] doubleValue];
+        if (point.y < edge && point.y >= edge - pitch) drawn = row;
+    }
+    if (!drawn) return nil;
+    CGFloat edge = [drawn[@"top"] doubleValue];
+    // 4D draws rows from the list's scrolled start. A row's text sits a little off its middle, so
+    // its estimated edge is off too, by less than half a row.
+    NSInteger number = lround((body - edge) / pitch) + 1;
+    BOOL absolute = NO;
     // Lists the definition gives row keys of their own are numbered by those, which only 4D knows.
-    BOOL absolute = ![info[@"rowKeys"] boolValue] && AtTop(layer, reader);
-    NSString *number = [NSString stringWithFormat:@"%ld", (long)place];
-    NSArray *cells = rows[row][@"cells"];
-    return @{@"identifier": AXBIdentifierAppend(table, absolute ? @[@"cell", number, key] : @[@"visible", number, key]), @"role": NSAccessibilityCellRole,
-             @"value": column < cells.count ? cells[column] : @"",
-             @"area": [NSValue valueWithRect:NSMakeRect([columns[column][@"x"] doubleValue], NSMinY(area), [columns[column][@"width"] doubleValue], NSHeight(area))]};
+    if (scrolled && ![info[@"rowKeys"] boolValue]) {
+        if (scrolled.doubleValue == 0 || !single) {
+            double place = (scrolled.doubleValue + body - edge) / pitch;
+            // Half way between two rows, which one it is stays uncertain.
+            if (fabs(place - floor(place) - 0.5) > 0.1) { number = lround(place) + 1; absolute = YES; }
+        }
+    }
+    if (number < 1) return nil;
+    NSArray *cells = drawn[@"cells"];
+    return @{@"identifier": AXBIdentifierAppend(table, @[absolute ? @"cell" : @"visible", [NSString stringWithFormat:@"%ld", (long)number], key]), @"role": NSAccessibilityCellRole,
+             @"value": column < cells.count ? cells[column] : @"", @"area": [NSValue valueWithRect:NSMakeRect(x, edge - pitch, width, pitch)]};
 }
 
 typedef struct { __unsafe_unretained NSWindow *window; __unsafe_unretained NSView *view; __unsafe_unretained CALayer *form; } AXBPlace;
 
-static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *objects, CALayer *layer, NSString *base, const CGPoint *point, BOOL focused) {
+static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *objects, CALayer *layer, NSArray<NSString *> *path, NSString *base, const CGPoint *point, BOOL focused) {
     NSDictionary *info = objects[layer.name] ?: @{};
     NSString *type = info[@"type"] ?: @"";
     NSString *identifier = AXBIdentifierAppend(base, @[info[@"automationKey"] ?: layer.name]);
@@ -461,10 +513,7 @@ static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *ob
         facts[@"role"] = NSAccessibilityTableRole;
         label = stored ?: help ?: AXBGenericFormsObjectName(layer.name, NO);
         if (point) {
-            // The overlay only reads the scroll bar 4D drew; it is never put in a window.
-            static AXBInternalFormOverlay *reader;
-            if (!reader) reader = [[AXBInternalFormOverlay alloc] initWithFormView:nil prefix:@""];
-            NSDictionary *cell = CellAt(layer, info, *point, identifier, reader);
+            NSDictionary *cell = CellAt(layer, info, *point, identifier, AXBRecordScrollTop(place.window, path));
             if (cell) { [facts removeObjectForKey:@"help"]; label = cell[@"label"]; [facts addEntriesFromDictionary:cell]; facts[@"part"] = @YES; if (cell[@"area"]) area = [cell[@"area"] rectValue]; }
         }
     } else if ([type isEqual:@"tab"]) {
@@ -494,6 +543,8 @@ static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *ob
         label = stored ?: help;
     }
     if (label.length) facts[@"label"] = label;
+    NSNumber *enabled = AXBRecordEnabled(place.window, path);
+    if (enabled) facts[@"enabled"] = enabled;
     facts[@"frame"] = [NSValue valueWithRect:ScreenFrame(place.window, place.view, layer, area)];
     return facts;
 }
@@ -531,13 +582,13 @@ static NSDictionary *HitIn(AXBPlace place, CALayer *context, NSDictionary *objec
             if (!info[@"listForm"]) continue;
         } else if (!Interactive(info)) {
             if (Decoration(info) || passive) continue;
-            NSMutableDictionary *facts = [Describe(place, context, objects, layer, base, &local, NO) mutableCopy];
+            NSMutableDictionary *facts = [Describe(place, context, objects, layer, own, base, &local, NO) mutableCopy];
             facts[@"passive"] = @YES;
             passive = facts; passivePath = own;
             continue;
         }
         *found = own;
-        return Describe(place, context, objects, layer, base, &local, NO);
+        return Describe(place, context, objects, layer, own, base, &local, NO);
     }
     *found = passivePath;
     return passive;
@@ -572,7 +623,7 @@ static NSDictionary *DescribeIn(AXBPlace place, NSArray<NSString *> *path, BOOL 
     for (NSUInteger i = 0; i < path.count; i++) {
         CALayer *layer = AXBInternalFormChild(context, path[i]);
         if (!layer) return nil;
-        if (i + 1 == path.count) return Describe(place, context, objects, layer, base, NULL, focused);
+        if (i + 1 == path.count) return Describe(place, context, objects, layer, path, base, NULL, focused);
         CALayer *inner = AXBInternalSubformContext(layer);
         if (!inner) return nil;
         NSDictionary *info = objects[path[i]];
@@ -635,7 +686,8 @@ static NSDictionary *MessageFacts(AXBPlace place, const NSPoint *point, BOOL *me
             }
         } else if (chosen[@"label"] || drawn.length) facts[@"label"] = chosen[@"label"] ?: drawn;
     }
-    if (chosen[@"disabled"]) facts[@"disabled"] = chosen[@"disabled"];
+    // The error window's buttons say so in their entries; a message's are never disabled.
+    if (![chosen[@"role"] isEqual:NSAccessibilityStaticTextRole]) facts[@"enabled"] = @(![chosen[@"disabled"] boolValue]);
     return facts;
 }
 

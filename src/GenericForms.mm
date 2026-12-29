@@ -501,6 +501,7 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
     NSArray<NSValue *> *origins = AXBDrawnTextOriginsWithThemedForLayer(layer);
     NSMutableArray *rows = [NSMutableArray new];
     if (!columns.count || !texts.count || origins.count != texts.count) return @{@"columns": columns, @"rows": rows};
+    NSDictionary<NSNumber *, NSValue *> *boxes = AXBDrawnTextThemedBoxesForLayer(layer);
     // Group the texts by baseline, top to bottom.
     NSMutableDictionary<NSNumber *, NSMutableArray *> *lines = [NSMutableDictionary new];
     [texts enumerateObjectsUsingBlock:^(NSString *text, NSUInteger index, BOOL *stop) {
@@ -509,7 +510,7 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
         if (isnan(origin.y)) return;
         NSNumber *key = @(round(origin.y * 2) / 2);
         if (!lines[key]) lines[key] = [NSMutableArray new];
-        [lines[key] addObject:@{@"text": text, @"x": @(origin.x)}];
+        [lines[key] addObject:@{@"text": text, @"x": @(origin.x), @"title": @(boxes[@(index)] != nil)}];
     }];
     NSArray<NSNumber *> *baselines = [lines.allKeys sortedArrayUsingSelector:@selector(compare:)];
     CGFloat height = 0;
@@ -525,10 +526,15 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
     // Each column's titles, by baseline: a title wrapped over two lines is two texts in one column.
     NSMutableArray<NSMutableArray<NSDictionary *> *> *drawn = [NSMutableArray new];
     for (NSUInteger c = 0; c < named.count; c++) [drawn addObject:[NSMutableArray new]];
-    BOOL drawnTitles = NO;
+    BOOL drawnTitles = NO, themedTitles = NO;
+    for (NSNumber *baseline in baselines)
+        if (band > 0 && baseline.doubleValue >= top && baseline.doubleValue <= top + band)
+            for (NSDictionary *item in lines[baseline]) themedTitles |= [item[@"title"] boolValue];
     for (NSNumber *baseline in baselines) {
         if (band <= 0 || baseline.doubleValue < top || baseline.doubleValue > top + band) continue;
         for (NSDictionary *item in lines[baseline]) {
+            // A row scrolled part way under the titles draws its text in their band too.
+            if (themedTitles && ![item[@"title"] boolValue]) continue;
             CGFloat at = [item[@"x"] doubleValue];
             for (NSUInteger c = 0; c < named.count; c++) {
                 CGFloat start = [named[c][@"x"] doubleValue], width = [named[c][@"width"] doubleValue];

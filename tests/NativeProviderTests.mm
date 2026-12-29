@@ -14,6 +14,7 @@
 #import "GenericForms.h"
 #import "FormCatalog.h"
 #import "Activation.h"
+#import "LightAnswers.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <cstdio>
@@ -2399,6 +2400,136 @@ static void TabSemanticsTest(void) {
 
 // A process starts dormant, wakes when a client reads a window's contents, and not when one
 // reads only the window, as window managers do. Off never wakes.
+// A project's folder with these forms: "Forms/Name" or "TableForms/1/Name".
+static NSString *ProjectWithForms(NSDictionary<NSString *, NSDictionary *> *forms) {
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    for (NSString *key in forms) {
+        NSString *folder = [NSString stringWithFormat:@"%@/Project/Sources/%@", root, key];
+        [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        [[NSJSONSerialization dataWithJSONObject:forms[key] options:0 error:nil] writeToFile:[folder stringByAppendingPathComponent:@"form.4DForm"] atomically:YES];
+    }
+    return [root stringByAppendingPathComponent:@"Project/Test.4DProject"];
+}
+
+static void LightAnswersTest(void) {
+    AXBActivationSetActiveForTesting(NO);
+    auto object = [](NSString *type, CGFloat left, CGFloat top, CGFloat width, CGFloat height, NSDictionary *more) {
+        NSMutableDictionary *info = [@{@"type": type, @"left": @(left), @"top": @(top), @"width": @(width), @"height": @(height)} mutableCopy];
+        [info addEntriesFromDictionary:more ?: @{}];
+        return info;
+    };
+    NSDictionary *objects = @{
+        @"back": object(@"rectangle", 0, 0, 400, 300, nil),
+        @"labelName": object(@"text", 20, 50, 60, 17, @{@"text": @"Name:"}),
+        @"inputName": object(@"input", 90, 50, 200, 18, @{@"placeholder": @"Full name"}),
+        @"PasswordFld": object(@"input", 90, 80, 200, 18, nil),
+        @"Code": object(@"input", 90, 110, 200, 18, nil),
+        @"Button1": object(@"button", 20, 150, 24, 24, nil),
+        @"btnEscape": object(@"button", 60, 150, 24, 24, @{@"display": @NO}),
+        @"btn/Odd": object(@"button", 100, 150, 24, 24, @{@"axb": @{@"label": @"Odd one", @"automationKey": @"odd"}}),
+        @"part": object(@"subform", 20, 200, 110, 40, @{@"detailForm": @"Part"})};
+    NSDictionary *form = @{@"axb": @{@"automationKey": @"customer.main"}, @"pages": @[@{@"objects": objects}]};
+    NSDictionary *part = @{@"pages": @[@{@"objects": @{@"btnGo": object(@"button", 5, 5, 40, 24, @{@"text": @"Go"})}}]};
+    // Two forms only their names tell apart.
+    NSDictionary *twin = @{@"pages": @[@{@"objects": @{@"a": object(@"button", 10, 10, 50, 20, nil), @"b": object(@"button", 70, 10, 50, 20, nil), @"c": object(@"button", 130, 10, 50, 20, nil)}}]};
+    NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
+    AXBFormCatalogSetProjectForTesting(project);
+    AXBLightLoadIndexForTesting();
+
+    NSView *(^show)(NSWindow *) = ^NSView *(NSWindow *window) {
+        [window setContentSize:NSMakeSize(400, 300)];
+        [NSApp activateIgnoringOtherApps:YES]; window.level = NSStatusWindowLevel; [window makeKeyAndOrderFront:nil]; Pump();
+        NSView *view = [[NSView alloc] initWithFrame:window.contentView.bounds];
+        view.wantsLayer = YES;
+        [window.contentView addSubview:view];
+        CALayer *context = [CALayer layer]; context.name = @"formContext"; context.frame = view.layer.bounds;
+        [view.layer addSublayer:context];
+        return view;
+    };
+    NSWindow *window = Window(@"AXB light answers");
+    NSView *view = show(window);
+    CALayer *context = view.layer.sublayers.lastObject;
+    CGFloat height = NSHeight(view.bounds);
+    auto plain = [&](NSString *name, CGFloat x, CGFloat top, CGFloat w, CGFloat h, NSArray *texts) { return MessageLayer(context, name, NSMakeRect(x, height - top - h, w, h), texts); };
+    auto field = [&](NSString *name, CGFloat x, CGFloat top, NSArray *texts) { return MessageLayer(context, name, NSMakeRect(x - 10, height - top - 18 - 23, 233, 51), texts); };
+    plain(@"back", 0, 0, 400, 300, nil);
+    plain(@"labelName", 20, 50, 60, 17, @[@"Name:"]);
+    CALayer *name = field(@"inputName", 90, 50, @[@"Ada"]);
+    field(@"PasswordFld", 90, 80, @[@"Password"]);
+    CALayer *code = field(@"Code", 90, 110, @[@"1234"]);
+    plain(@"Button1", 20, 150, 24, 24, nil);
+    plain(@"btnEscape", 60, 150, 24, 24, nil);
+    plain(@"btn/Odd", 100, 150, 24, 24, nil);
+    CALayer *subform = plain(@"part", 20, 200, 110, 40, nil);
+    CALayer *inner = [CALayer layer]; inner.name = @"formContext"; inner.frame = subform.bounds; [subform addSublayer:inner];
+    MessageLayer(inner, @"btnGo", NSMakeRect(5, 40 - 5 - 24, 40, 24), @[@"Go"]);
+    id (^at)(CGFloat, CGFloat) = ^id(CGFloat x, CGFloat top) { return AXBLightElementAtPoint([window convertPointToScreen:[view convertPoint:NSMakePoint(x, height - top) toView:nil]]); };
+
+    id input = at(150, 58);
+    Check([[input accessibilityIdentifier] isEqual:@"axb/customer.main/inputName"] && [[input accessibilityRole] isEqual:NSAccessibilityTextFieldRole] &&
+          [[input accessibilityLabel] isEqual:@"Name"] && [[input accessibilityValue] isEqual:@"Ada"], "a point on a field answers with its identifier, caption and drawn text");
+    NSRect expected = [window convertRectToScreen:[view convertRect:NSMakeRect(90, height - 50 - 18, 200, 18) toView:nil]];
+    Check(fabs(NSMinX([input accessibilityFrame]) - NSMinX(expected)) < 1 && fabs(NSMinY([input accessibilityFrame]) - NSMinY(expected)) < 1, "its frame is the object's own");
+    Check(at(150, 58) == input, "the same object answers with the same element");
+    Check([[at(30, 160) accessibilityIdentifier] isEqual:@"axb/customer.main/Button1"] && [[at(30, 160) accessibilityRole] isEqual:NSAccessibilityButtonRole],
+          "a button nothing names still answers with its object's identifier");
+    Check([[at(70, 160) accessibilityIdentifier] isEqual:@"axb/customer.main/btnEscape"], "so does a button that draws nothing");
+    Check([[at(110, 160) accessibilityIdentifier] isEqual:@"axb/customer.main/odd"] && [[at(110, 160) accessibilityLabel] isEqual:@"Odd one"], "an object's automation key and stored label are used");
+    Check([[at(40, 215) accessibilityIdentifier] isEqual:@"axb/customer.main/part/btnGo"] && [[at(40, 215) accessibilityLabel] isEqual:@"Go"], "an object in a subform is found through it");
+    Check(at(350, 280) == nil, "an empty background has no answer");
+    Check(AXBLightElementAtPoint(NSMakePoint(NSMidX(window.frame), NSMaxY(window.frame) - 5)) == nil, "nor has the title bar");
+    id secret = at(150, 88);
+    Check([[secret accessibilitySubrole] isEqual:NSAccessibilitySecureTextFieldSubrole] && [secret accessibilityValue] == nil, "a field named for a password is secure and has no value");
+    id pin = at(150, 118);
+    Check([[pin accessibilityValue] isEqual:@"1234"], "an ordinary field has its value");
+    AXBDrawnTextRecordForTesting(code, @[@"****"]);
+    Check([[at(150, 118) accessibilitySubrole] isEqual:NSAccessibilitySecureTextFieldSubrole] && [pin accessibilityValue] == nil, "a field that draws a password's marks becomes secure");
+    AXBDrawnTextRecordForTesting(code, @[@"1234"]);
+    Check([at(150, 118) accessibilityValue] == nil, "and stays so when it draws text again");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    id button = at(30, 160);
+    Check(![[button accessibilityAttributeNames] containsObject:NSAccessibilityEnabledAttribute] && [button accessibilityAttributeValue:NSAccessibilityEnabledAttribute] == nil,
+          "an enabled state that is not known is left out");
+#pragma clang diagnostic pop
+    for (id element in @[input, secret, button])
+        Check([element accessibilityWindow] == nil && [element accessibilityTopLevelUIElement] == nil && [element accessibilityParent] == NSApp && [[element accessibilityChildren] count] == 0,
+              "an answer leads to no window");
+    Check(![input isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)] && ![button isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)], "an answer only describes");
+    AXBDrawnTextRecordForTesting(name, @[@"Grace"]);
+    usleep(30000);
+    Check([[input accessibilityValue] isEqual:@"Grace"], "an element held reads what is drawn now");
+    [window orderOut:nil]; Pump();
+    usleep(30000);
+    Check([[input accessibilityIdentifier] isEqual:@"axb/customer.main/inputName"] && [[input accessibilityValue] isEqual:@"Grace"], "an element held keeps its last facts once its window is gone");
+    Check(!AXBActivationIsActive(), "none of these questions wakes the process");
+    [window close];
+
+    NSWindow *twinWindow = Window(@"AXB light twins");
+    NSView *twinView = show(twinWindow);
+    CALayer *twinContext = twinView.layer.sublayers.lastObject;
+    for (NSArray *item in @[@[@"a", @10], @[@"b", @70], @[@"c", @130]]) MessageLayer(twinContext, item[0], NSMakeRect([item[1] doubleValue], height - 30, 50, 20), nil);
+    id unnamed = AXBLightElementAtPoint([twinWindow convertPointToScreen:[twinView convertPoint:NSMakePoint(80, height - 20) toView:nil]]);
+    Check([[unnamed accessibilityIdentifier] isEqual:@"axb/form/b"], "a form that cannot be told from another is not named");
+    [twinWindow close];
+
+    NSWindow *alert = Window(@"AXB light message");
+    NSView *alertView = show(alert);
+    CALayer *alertContext = alertView.layer.sublayers.lastObject;
+    MessageLayer(alertContext, @"main", NSMakeRect(20, 100, 360, 40), @[@"Delete the selected order?"]);
+    MessageLayer(alertContext, @"ok", NSMakeRect(300, 20, 80, 24), @[@"Delete"]);
+    MessageLayer(alertContext, @"cancel", NSMakeRect(200, 20, 80, 24), @[@"Keep"]);
+    id keep = AXBLightElementAtPoint([alert convertPointToScreen:[alertView convertPoint:NSMakePoint(240, 32) toView:nil]]);
+    Check([[keep accessibilityIdentifier] isEqual:@"axb/message/cancel"] && [[keep accessibilityLabel] isEqual:@"Keep"] && [[keep accessibilityHelp] isEqual:@"Delete the selected order?"],
+          "a message's button carries the message as its help");
+    id focus = AXBLightFocusedElement();
+    Check(!alert.isKeyWindow || ([[focus accessibilityIdentifier] isEqual:@"axb/message/ok"] && [[focus accessibilityHelp] isEqual:@"Delete the selected order?"]), "a message's focus is its default button");
+    [alert close];
+    [NSFileManager.defaultManager removeItemAtPath:[[project stringByDeletingLastPathComponent] stringByDeletingLastPathComponent] error:nil];
+    AXBFormCatalogShutdown();
+    AXBActivationSetActiveForTesting(YES);
+}
+
 static void ActivationTest(void) {
     if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.VoiceOver"].count || NSWorkspace.sharedWorkspace.switchControlEnabled) {
         printf("SKIP: activation (an assistive technology is on)\n");
@@ -2724,6 +2855,7 @@ int main(void) {
         ParkedControlsTest();
         SelectionInputTest();
         ComboPopupTest();
+        LightAnswersTest();
         NSWindow *first = Window(@"AXB native test 1");
         NSString *session = Open(first, 101);
         unichar unmatchedSurrogate = 0xD83C;

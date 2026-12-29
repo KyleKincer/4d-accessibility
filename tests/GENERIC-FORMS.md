@@ -22,6 +22,8 @@ Each press is an ordinary click on the object, so 4D runs its own handling exact
 
 Picture buttons, group boxes and combo boxes are published as buttons, captions and text fields in the same way, without acceptance yet. Localized and computed titles (`:xliff:…`, `<variable>`) are not used as labels. A list box publishes the rows it draws, paging to the others, and their cells are read-only; list subforms, pictures, hierarchical lists, web areas and plugin areas are not yet described this way. Integrate a form through its [lifecycle area](../skills/4d-accessibility/references/AREA-INTEGRATION.md) for its complete description, including grids, values, states and focus.
 
+A dormant process also answers a client's hit-test and focus read, for any form of the project. See [light answers](../PERFORMANCE.md#light-answers-while-dormant).
+
 ## Test
 
 ```sh
