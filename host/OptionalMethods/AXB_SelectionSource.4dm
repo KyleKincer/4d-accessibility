@@ -102,7 +102,8 @@ End if
 $signature:=Generate digest(JSON Stringify(New collection($tableNumber; $selectionName; $highlight; $records; $readFields)); SHA256 digest)
 // Keep the last read while nothing says its records or highlight set changed. What changes while
 // a read runs is read again once it ends.
-If (Not(AXB_SelectionCurrent($options; $state; $list; $signature; $highlight)))
+// Rows copied from a table outside the datastore cannot be refreshed: read them again.
+If (Not(AXB_SelectionCurrent($options; $state; $list; $signature; $highlight)) || (($readFields#Null) && AXB_SelectionOutdated($state)))
  $state.selectionStale:=True
 End if
 $pending:=$state.selectionRead
@@ -161,6 +162,7 @@ If (($state.selectionRead=Null) & ($state.selectionStale=True))
    COPY SET($highlight; $held)
    If (Error=0)
     $state.selectionHeld:=$held
+    $state.selectionHeldCount:=Records in set($held)
    End if
   End if
   ON ERR CALL($previousError; ek local)
@@ -211,6 +213,17 @@ If (($state.selectionRead=Null) & (Num($state.selectionSerial)#Num($state.select
 End if
 If ((Num($state.selectionFailures)>0) & (Num($state.selectionFailures)<=3) && (AXB_FormRoots#Null) && (AXB_FormRoots[String(Current form window)]#Null))
  AXB_FormRoots[String(Current form window)].describeAgain:=True
+End if
+If (($latest#Null) && ($state.selectionRead=Null) && Not($state.selectionStale=True) && ($latest.signature=$signature) && ($readFields=Null) && AXB_SelectionOutdated($state))
+ // The same rows, whose values another process or client can have changed: 4D fetches again only
+ // the values asked for next, those on screen or a client's.
+ $latest.source.refresh()
+ $state.selectionStarted:=Milliseconds
+ $state.selectionSerial:=Num($state.selectionSerial)+1
+ $state.selectionJudged:=$state.selectionSerial
+ Use ($latest)
+  $latest.serial:=$state.selectionSerial
+ End use
 End if
 If (($latest=Null) || ($latest.signature#$signature))
  If ($state.selectionError#Null)

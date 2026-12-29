@@ -28,7 +28,7 @@ check(any(not m["wake"] for m in modes.values()) and any(m["wake"] and m["varian
       and any(m["wake"] and m["variant"] == "area" for m in modes.values()), "Dormant, active drop-in and active area modes are budgeted")
 server_list = modes.get("active-server-list", {"limits": {}})
 check(server_list.get("seconds", 0) >= 180, "The idle server list is watched for at least three minutes")
-for metric in ("server.dormant.listReads", "server.active.listReads", "server.extraRequests"):
+for metric in ("server.dormant.listReads", "server.active.listReads", "server.active.bursts", "server.extraRequests"):
     check("max" in server_list["limits"].get(metric, {}), f"The idle server list budgets {metric}")
 check(server_list["limits"].get("server.active.wakeElements", {}).get("min", 0) >= 3000, "The idle server list stays exposed as a grid")
 for name, mode in modes.items():

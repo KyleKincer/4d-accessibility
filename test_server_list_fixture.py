@@ -130,7 +130,7 @@ def main():
         idle = run.stop_log()
         report["idle"] = {"seconds": args.idle, **idle}
         allowed = int(args.idle // 30) + 1
-        check(idle["listReads"] <= allowed, f"an idle list is read at most by the check every 30 seconds ({allowed})", **idle)
+        check(idle["listReads"] == 0 and idle["bursts"] <= allowed, f"an idle list is not read again, and only the check every 30 seconds asks the server ({allowed})", **idle)
 
         # The list's own selection still holds a record another client deleted. Whatever 4D makes
         # of it, the reads stay bounded and the list recovers with its next selection.

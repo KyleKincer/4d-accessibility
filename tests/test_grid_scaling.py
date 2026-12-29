@@ -123,8 +123,11 @@ check("If (($state.selectionRead=Null) & ($state.selectionStale=True))" in selec
       and selection.count('New process("AXB_SelectionRead"') == 1,
       "A classic selection is read from the database only when its last read can be outdated, not on every description")
 current = code(source("AXB_SelectionCurrent"))
-for reason in ("$changes.action=True", "$changes.asked=True", "$changes.verify=True", "$state.selectionSignature", "DIFFERENCE("):
+for reason in ("$changes.action=True", "$state.selectionSignature", "DIFFERENCE("):
     check(reason in current, f"A held selection is read again on {reason}")
+outdated = code(source("AXB_SelectionOutdated"))
+check("$changes.verify=True" in outdated and "$changes.asked=True" in outdated and "$latest.source.refresh()" in selection,
+      "The periodic check and a client's request refresh the held values without reading the list again")
 
 positions = code(source("AXB_GridPositions"))
 check("$cache.count=$count" in positions and "return $cache.value" in positions,

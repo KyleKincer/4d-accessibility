@@ -8,6 +8,7 @@ counts what the client asks it for, and names the processes the client starts.
 Shared by measure_cost.py and test_server_list_fixture.py. Uses synthetic data, listens on
 this Mac only, and refuses to run while another 4D or 4D Server does.
 """
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -343,8 +344,9 @@ class ServerList:
 
 
 def requests(folder):
-    """What 4D Server's newest request log holds: how many requests it answered, and how many
-    processes the client started, in all and to read a list's rows."""
+    """What 4D Server's newest request log holds: how many requests it answered, in how many bursts
+    more than five seconds apart, and how many processes the client started, in all and to read a
+    list's rows."""
     def newest(pattern):
         paths = sorted(folder.glob(pattern), key=lambda path: path.stat().st_mtime)
         if not paths:
@@ -354,11 +356,13 @@ def requests(folder):
     # INFO rows describe the connection; every other numbered row is a request.
     answered = [r for r in newest("4DRequestsLogServer_*.txt") if len(r) > 5 and r[0].isdigit() and "INFO" not in r[3]]
     processes = [r[7].strip('"') for r in newest("4DRequestsLog_ProcessInfoServer_*.txt") if len(r) > 7 and r[0].isdigit()]
+    times = [datetime.fromisoformat(row[1]) for row in answered]
+    bursts = sum(1 for i, at in enumerate(times) if i == 0 or (at - times[i - 1]).total_seconds() > 5)
     kinds = {}
     for row in answered:
         name = f"{row[3].strip(chr(39))} {row[5]}"
         kinds[name] = kinds.get(name, 0) + 1
-    return {"requests": len(answered), "processes": len(processes), "listReads": processes.count(READ_PROCESS), "kinds": kinds}
+    return {"requests": len(answered), "bursts": bursts, "processes": len(processes), "listReads": processes.count(READ_PROCESS), "kinds": kinds}
 
 
 def measure(server, fixture, project, *, seconds=180, compiled=True, intel=False):

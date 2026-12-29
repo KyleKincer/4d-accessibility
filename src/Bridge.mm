@@ -1716,6 +1716,10 @@ NSString *AXBTakeChanges(NSString *sessionID) {
         NSArray *names = AXBObjectsChangedSince(session.takenChanges, 256, &latest);
         BOOL whole = !session.takenChanges || structure != session.takenStructure || !names || !AXBDrawnTextAvailable();
         BOOL verify = session.verificationDue;
+        // Quiet: no change since the host last asked, nor input whose effects may still follow. Such
+        // a description only carries on the last one, as when it sends the rows a grid asked for.
+        BOOL quiet = session.takenChanges && latest == session.takenChanges && AXBCurrentChanges().settleUntil <= session.takenAt;
+        session.takenAt = Now();
         session.takenChanges = latest;
         session.takenStructure = structure;
         session.verificationDue = NO;
@@ -1725,8 +1729,8 @@ NSString *AXBTakeChanges(NSString *sessionID) {
         if (whole) return JSON(@{@"whole": @YES, @"asked": @(asked), @"observed": @(observed)});
         // The backstop: a host that checks its objects a few at a time does so with the changed
         // names; an earlier host describes the whole form.
-        return JSON(verify ? @{@"whole": @YES, @"verify": @YES, @"asked": @(asked), @"observed": @YES, @"names": names}
-                           : @{@"whole": @NO, @"asked": @(asked), @"observed": @YES, @"names": names});
+        return JSON(verify ? @{@"whole": @YES, @"verify": @YES, @"asked": @(asked), @"observed": @YES, @"quiet": @NO, @"names": names}
+                           : @{@"whole": @NO, @"asked": @(asked), @"observed": @YES, @"quiet": @(quiet && !asked), @"names": names});
     }
 }
 
