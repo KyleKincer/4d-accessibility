@@ -68,13 +68,14 @@ The value can change while 4D runs, so read it before each question.
 
 - **What an answer holds.** Role, identifier, label (`AXDescription`), help, placeholder, value and frame. Identifiers are the bridge's own: `axb/<form>/<subform>/<object>`, with automation keys where the definitions have them. A button nothing names still has its identifier. When two forms cannot be told apart, the form's segment is `form`. `AXEnabled` is present only where 4D's record says.
 - **Lists.** A point on a drawn row answers with its cell, `<list>/cell/<row>/<column>`, and the text drawn there. The row is its place in the list where that is known; otherwise the identifier is `<list>/visible/<row>/<column>`, with its place on screen. A list with row keys of its own always answers with `visible`. AreaList Pro areas and list subforms answer as a whole.
+- **Cells being edited.** While a list box cell is open for typing, it is the focused element, with its place in the list and the text in 4D's editor. Moving to another cell, and closing the cell, are focus changes. A cell's value is left out when it is not known, as for a checkbox column; an empty value means a blank cell.
 - **Passwords.** A field that draws a password's marks, or is named for a password, has the subrole `AXSecureTextField` and no value.
 - **Cut-off text.** 4D draws only the part of a long value that fits. `AXBValueComplete` is 1 when a field's value is its whole text, as while it has the focus, and 0 when only the drawn part is known.
 - **Messages.** In a standard alert, confirm or request window, the focused element is the Request field or the default button, and every control's help is the message.
 - **Notifications.** While a client observes the application, changes of the focused element and of its value are posted, checked ten times a second. Nothing is checked without an observer.
 - **Windows.** An answer is an element of the plugin's own and leads to no window. Over a title bar, an empty background or a closing window there is no answer. An element a client holds keeps its last facts after its window closes.
 
-Reading a window's children still wakes the bridge, and VoiceOver and Switch Control still start it, as before. For a second after a client wakes it, the two questions still get light answers. The full bridge's answers can include windows, so a client that must not receive one reads the attribute first.
+Reading a window's children still wakes the bridge, unless AppKit itself reads them to place a pop-up menu, and VoiceOver and Switch Control still start it, as before. For a second after a client wakes it, the two questions still get light answers. The full bridge's answers can include windows, so a client that must not receive one reads the attribute first.
 
 The `LightAnswers` setting turns them off:
 
@@ -83,7 +84,7 @@ defaults write io.github.kylekincer.4d-accessibility LightAnswers -string off
 defaults delete io.github.kylekincer.4d-accessibility LightAnswers   # back on
 ```
 
-The `AXB_LIGHT_ANSWERS` environment variable overrides the setting for one process. Restart 4D after changing it. They are also off while `Activation` is `off`, and wherever the plugin does not observe 4D's drawing. The enabled state and a scrolled list's row numbers are read only on 4D 20.8, the version they were checked on.
+The `AXB_LIGHT_ANSWERS` environment variable overrides the setting for one process. Restart 4D after changing it. They are also off while `Activation` is `off`, and wherever the plugin does not observe 4D's drawing. The enabled state, a scrolled list's row numbers and the cell being edited are read only on 4D 20.8, the version they were checked on.
 
 ### Observing 4D's drawing
 

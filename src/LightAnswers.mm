@@ -176,6 +176,8 @@ static id CloseObserver;
 @property(nonatomic) NSInteger windowNumber;
 @property(nonatomic, copy) NSArray<NSString *> *layerPath;
 @property(nonatomic, copy) NSDictionary *facts;
+// For a part of its object, such as a cell: where it was found, in the object's layer.
+@property(nonatomic, copy) NSValue *part;
 @property(nonatomic) NSTimeInterval readAt;
 // The whole text of the field from 4D's editor, last read while it had the focus, with what 4D
 // drew of it then and when that was.
@@ -191,7 +193,7 @@ static NSMutableArray<NSString *> *ElementOrder;
 static const NSUInteger ElementLimit = 512;
 static std::atomic<bool> NotificationWanted{false};
 
-static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *path);
+static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *path, NSValue *part);
 
 @implementation AXBLightElement
 - (void)refresh {
@@ -199,8 +201,14 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
     if (!NSThread.isMainThread || !self.layerPath || now - self.readAt < 0.02) return;
     self.readAt = now;
     // A window that closed leaves the last facts: the client can still learn what it clicked.
-    NSDictionary *facts = DescribePath(self.windowNumber, self.layerPath);
+    NSDictionary *facts = DescribePath(self.windowNumber, self.layerPath, self.part);
     if ([facts[@"identifier"] isEqual:self.facts[@"identifier"]]) [self adopt:facts];
+    else if (facts && self.part) {
+        // Another cell is there now, as after a scroll: what this one holds is no longer known.
+        NSMutableDictionary *kept = [self.facts mutableCopy];
+        [kept removeObjectsForKeys:@[@"value", @"complete"]];
+        self.facts = kept; self.editorText = self.editorDrawn = nil;
+    }
 }
 - (void)adopt:(NSDictionary *)facts {
     if ([facts[@"secure"] boolValue]) self.secure = YES;
@@ -272,6 +280,7 @@ static AXBLightElement *ElementFor(NSInteger windowNumber, NSArray<NSString *> *
         element.layerPath = path;
         Elements[key] = element;
     }
+    element.part = facts[@"at"];
     [ElementOrder addObject:key];
     if (ElementOrder.count > ElementLimit) { [Elements removeObjectForKey:ElementOrder.firstObject]; [ElementOrder removeObjectAtIndex:0]; }
     [element adopt:facts];
@@ -424,7 +433,7 @@ static CGFloat RowPitch(NSArray<NSDictionary *> *rows) {
 
 // The cell of a list box at a point, in the bridge's grid identifiers; nil when no row or column
 // is certain there.
-static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, NSNumber *scrolled) {
+static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, NSNumber *scrolled, NSInteger open, NSRect editor) {
     NSRect object = ObjectRect(layer, info);
     NSMutableDictionary *sized = [info mutableCopy];
     sized[@"width"] = @(NSWidth(object)); sized[@"height"] = @(NSHeight(object));
@@ -448,6 +457,9 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     if (band > 0 && point.y >= body)
         return @{@"identifier": AXBIdentifierAppend(table, @[@"header", key]), @"role": NSAccessibilityButtonRole, @"label": columns[column][@"header"],
                  @"area": [NSValue valueWithRect:NSMakeRect(x, body, width, band)]};
+    // 4D's record names the open cell's row; its editor lies over it.
+    if (open && ![info[@"rowKeys"] boolValue])
+        return @{@"identifier": AXBIdentifierAppend(table, @[@"cell", [NSString stringWithFormat:@"%ld", (long)open], key]), @"role": NSAccessibilityCellRole, @"area": [NSValue valueWithRect:editor]};
     CGFloat pitch = RowPitch(rows);
     BOOL single = rows.count == 1;
     if (single) pitch = NSHeight([[model[@"rows"] firstObject][@"area"] rectValue]);
@@ -475,11 +487,41 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     }
     if (number < 1) return nil;
     NSArray *cells = drawn[@"cells"];
-    return @{@"identifier": AXBIdentifierAppend(table, @[absolute ? @"cell" : @"visible", [NSString stringWithFormat:@"%ld", (long)number], key]), @"role": NSAccessibilityCellRole,
-             @"value": column < cells.count ? cells[column] : @"", @"area": [NSValue valueWithRect:NSMakeRect(x, edge - pitch, width, pitch)]};
+    NSString *text = column < cells.count ? cells[column] : @"";
+    BOOL textless = NO;
+    for (NSDictionary *item in defined) if ([item[@"key"] isEqual:key]) textless = [item[@"textless"] boolValue];
+    NSMutableDictionary *cell = [@{@"identifier": AXBIdentifierAppend(table, @[absolute ? @"cell" : @"visible", [NSString stringWithFormat:@"%ld", (long)number], key]), @"role": NSAccessibilityCellRole,
+             @"area": [NSValue valueWithRect:NSMakeRect(x, edge - pitch, width, pitch)]} mutableCopy];
+    if (text.length || !textless) cell[@"value"] = text;
+    return cell;
 }
 
 typedef struct { __unsafe_unretained NSWindow *window; __unsafe_unretained NSView *view; __unsafe_unretained CALayer *form; } AXBPlace;
+
+// The cell of a list box that is open for typing: 4D edits it in a layer of its own over the row.
+// Its value is the editor's text, and is left out where that cannot be told from a password.
+static NSDictionary *OpenCell(AXBPlace place, CALayer *layer, NSDictionary *info, NSArray<NSString *> *path, NSString *table) {
+    CALayer *editor = AXBInternalFormChild(layer, @"VStyledTextEditView");
+    NSInteger row = editor && !editor.hidden ? AXBRecordOpenRow(place.window, path) : 0;
+    if (!row) return nil;
+    NSRect area = NSRectFromCGRect(editor.frame);
+    CGPoint middle = CGPointMake(NSMidX(area), NSMidY(area));
+    NSMutableDictionary *cell = [CellAt(layer, info, middle, table, AXBRecordScrollTop(place.window, path), row, area) mutableCopy];
+    if (![cell[@"role"] isEqual:NSAccessibilityCellRole]) return nil;
+    [cell removeObjectForKey:@"value"];
+    NSString *drawn = AXBDrawnBlank(editor) ? @"" : Drawn(editor), *key = [cell[@"identifier"] lastPathComponent];
+    BOOL secure = DrawsMarks(drawn);
+    for (NSDictionary *column in info[@"columns"])
+        if ([AXBIdentifierSegment(column[@"key"]) isEqual:key]) secure |= NamesPassword(@{@"label": column[@"header"]}, column[@"key"]);
+    if (secure) cell[@"secure"] = @YES;
+    else {
+        NSString *whole = EditorText(place.window, drawn);
+        cell[@"field"] = @YES; cell[@"drawn"] = drawn;
+        if (whole) { cell[@"value"] = whole; cell[@"complete"] = @YES; }
+    }
+    cell[@"at"] = [NSValue valueWithPoint:NSPointFromCGPoint(middle)];
+    return cell;
+}
 
 static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *objects, CALayer *layer, NSArray<NSString *> *path, NSString *base, const CGPoint *point, BOOL focused) {
     NSDictionary *info = objects[layer.name] ?: @{};
@@ -522,8 +564,13 @@ static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *ob
     } else if ([type isEqual:@"listbox"]) {
         facts[@"role"] = NSAccessibilityTableRole;
         label = stored ?: help ?: AXBGenericFormsObjectName(layer.name, NO);
-        if (point) {
-            NSDictionary *cell = CellAt(layer, info, *point, identifier, AXBRecordScrollTop(place.window, path));
+        NSDictionary *open = point || focused ? OpenCell(place, layer, info, path, identifier) : nil;
+        if (point || open) {
+            NSMutableDictionary *cell = [open mutableCopy];
+            if (point && !NSPointInRect(NSPointFromCGPoint(*point), [open[@"area"] rectValue])) {
+                cell = [CellAt(layer, info, *point, identifier, AXBRecordScrollTop(place.window, path), 0, NSZeroRect) mutableCopy];
+                cell[@"at"] = [NSValue valueWithPoint:NSPointFromCGPoint(*point)];
+            }
             if (cell) { [facts removeObjectForKey:@"help"]; label = cell[@"label"]; [facts addEntriesFromDictionary:cell]; facts[@"part"] = @YES; if (cell[@"area"]) area = [cell[@"area"] rectValue]; }
         }
     } else if ([type isEqual:@"tab"]) {
@@ -624,7 +671,7 @@ static BOOL PlaceOf(NSWindow *window, AXBPlace *place) {
 }
 
 // The object at the end of a path of layer names, as it is now.
-static NSDictionary *DescribeIn(AXBPlace place, NSArray<NSString *> *path, BOOL focused) {
+static NSDictionary *DescribeIn(AXBPlace place, NSArray<NSString *> *path, BOOL focused, NSValue *part = nil) {
     CALayer *context = place.form;
     NSDictionary *form = MatchContext(context);
     if (!form) return nil;
@@ -633,7 +680,8 @@ static NSDictionary *DescribeIn(AXBPlace place, NSArray<NSString *> *path, BOOL 
     for (NSUInteger i = 0; i < path.count; i++) {
         CALayer *layer = AXBInternalFormChild(context, path[i]);
         if (!layer) return nil;
-        if (i + 1 == path.count) return Describe(place, context, objects, layer, path, base, NULL, focused);
+        CGPoint at = NSPointToCGPoint(part.pointValue);
+        if (i + 1 == path.count) return Describe(place, context, objects, layer, path, base, part ? &at : NULL, focused);
         CALayer *inner = AXBInternalSubformContext(layer);
         if (!inner) return nil;
         NSDictionary *info = objects[path[i]];
@@ -661,10 +709,10 @@ static NSArray<NSString *> *FocusedPath(AXBPlace place) {
     return nil;
 }
 
-static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *path) {
+static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *path, NSValue *part) {
     AXBPlace place;
     if (IndexState != 2 || !PlaceOf([NSApp windowWithWindowNumber:windowNumber], &place)) return nil;
-    return DescribeIn(place, path, place.window.isKeyWindow && [FocusedPath(place) isEqual:path]);
+    return DescribeIn(place, path, place.window.isKeyWindow && [FocusedPath(place) isEqual:path], part);
 }
 
 // A message or error window's control: with the point, the one there; without, the one Return
@@ -727,8 +775,8 @@ id AXBLightElementAtPoint(NSPoint point) {
     NSDictionary *form = MatchContext(place.form);
     NSArray<NSString *> *path = nil;
     facts = form ? HitIn(place, place.form, form[@"objects"], AXBIdentifierAppend(@"axb", @[form[@"name"]]), @[], [place.form convertPoint:local fromLayer:place.view.layer], 0, &path) : nil;
-    // A cell or tab is a place in its object: it keeps what was there when it was asked for.
-    return facts ? ElementFor(window.windowNumber, [facts[@"part"] boolValue] ? nil : path, facts) : nil;
+    // A tab is a place in its object: it keeps what was there when it was asked for.
+    return facts ? ElementFor(window.windowNumber, [facts[@"part"] boolValue] && !facts[@"at"] ? nil : path, facts) : nil;
 }
 
 id AXBLightFocusedElement(void) {

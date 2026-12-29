@@ -101,6 +101,15 @@ NSNumber *AXBRecordEnabled(NSWindow *window, NSArray<NSString *> *path) {
     return enabled;
 }
 
+NSInteger AXBRecordOpenRow(NSWindow *window, NSArray<NSString *> *path) {
+    NSNumber *enabled = nil;
+    AXBRecord record = NSThread.isMainThread ? Found(window, path, &enabled) : AXBRecord{0, 0};
+    // The cell's column and row, and its editor.
+    int32_t cell[2] = {0, 0};
+    if (!record.object || !Pointer(record.object + 0x240) || !Pointer(record.object + 0x2e0) || !Read(record.object + 0x2c0, cell, sizeof cell)) return 0;
+    return cell[0] > 0 && cell[1] > 0 ? cell[1] : 0;
+}
+
 NSNumber *AXBRecordScrollTop(NSWindow *window, NSArray<NSString *> *path) {
     NSNumber *enabled = nil;
     AXBRecord record = NSThread.isMainThread ? Found(window, path, &enabled) : AXBRecord{0, 0};

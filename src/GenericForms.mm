@@ -66,6 +66,8 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
                                          // A column without a width is drawn at its minimum width.
                                          @"width": [column[@"width"] isKindOfClass:NSNumber.class] ? column[@"width"] :
                                                    [column[@"minWidth"] isKindOfClass:NSNumber.class] ? column[@"minWidth"] : @80,
+                                         // A column of checkboxes or pictures: a cell without text is not blank.
+                                         @"textless": @([@[@"checkbox", @"picture"] containsObject:column[@"controlType"] ?: @""] || [@[@"boolean", @"picture"] containsObject:column[@"dataSourceTypeHint"] ?: @""]),
                                          @"hidden": @([column[@"visibility"] isEqual:@"hidden"])}];
                 }
                 info[@"columns"] = columns;

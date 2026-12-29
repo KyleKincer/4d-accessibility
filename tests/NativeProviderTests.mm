@@ -2557,6 +2557,14 @@ static void ActivationTest(void) {
     [window accessibilityAttributeValue:NSAccessibilitySizeAttribute];
     Pump();
     Check(!AXBActivationIsActive() && ran == 0, "reading a window's title and frame does not wake the process");
+    // AppKit's own search for a pop-up menu's parent, as 4D opens one.
+    SEL created = NSSelectorFromString(@"accessibilityPopUpMenuCreated:returningAccessibilityParent:");
+    if ([window.contentView respondsToSelector:created]) {
+        __unsafe_unretained id parent = nil;
+        IMP open = [window.contentView methodForSelector:created];
+        ((void (*)(id, SEL, id, void *))open)(window.contentView, created, [NSMenu new], &parent);
+        Check(!AXBActivationIsActive(), "AppKit placing a pop-up menu does not wake the process");
+    }
     [window accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
 #pragma clang diagnostic pop
     Check(AXBActivationIsActive(), "reading a window's contents wakes the process");

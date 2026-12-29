@@ -12,5 +12,7 @@
 // Whether the object at a path of object names, through its subforms, is enabled, with every
 // subform that holds it. Nil for objects that have no such state.
 NSNumber *AXBRecordEnabled(NSWindow *window, NSArray<NSString *> *path);
+// The row of the list box at the path whose cell is open for typing, from 1; 0 when none is.
+NSInteger AXBRecordOpenRow(NSWindow *window, NSArray<NSString *> *path);
 // How far the list box at the path is scrolled down, in points.
 NSNumber *AXBRecordScrollTop(NSWindow *window, NSArray<NSString *> *path);
