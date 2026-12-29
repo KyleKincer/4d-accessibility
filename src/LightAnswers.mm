@@ -639,25 +639,34 @@ static NSDictionary *MessageFacts(AXBPlace place, const NSPoint *point, BOOL *me
     return facts;
 }
 
-id AXBLightElementAtPoint(NSPoint point) {
-    for (NSWindow *window in NSApp.orderedWindows) {
-        if (!window.isVisible || window.ignoresMouseEvents || !NSPointInRect(point, window.frame)) continue;
-        AXBPlace place;
-        if (!PlaceOf(window, &place)) return nil;
-        BOOL message = NO;
-        NSDictionary *facts = MessageFacts(place, &point, &message);
-        if (message) return ElementFor(window.windowNumber, nil, facts);
-        if (!IndexReady()) return nil;
-        CGPoint local = NSPointToCGPoint([place.view convertPointToLayer:[place.view convertPoint:[window convertPointFromScreen:point] fromView:nil]]);
-        if (!CGRectContainsPoint(place.view.layer.bounds, local)) return nil; // The title bar.
-        NSDictionary *form = MatchContext(place.form);
-        NSArray<NSString *> *path = nil;
-        facts = form ? HitIn(place, place.form, form[@"objects"], AXBIdentifierAppend(@"axb", @[form[@"name"]]), @[], [place.form convertPoint:local fromLayer:place.view.layer], 0, &path) : nil;
-        if (!facts) return nil;
-        // A cell or tab is a place in its object: it keeps what was there when it was asked for.
-        return ElementFor(window.windowNumber, [facts[@"part"] boolValue] ? nil : path, facts);
+// The application's window a click at the point reaches, by the window server's order. AppKit's
+// own list, orderedWindows, is empty for moments while windows open and close.
+static NSWindow *WindowAt(NSPoint point) {
+    NSInteger number = 0;
+    for (int i = 0; i < 16; i++) {
+        number = [NSWindow windowNumberAtPoint:point belowWindowWithWindowNumber:number];
+        if (number <= 0) return nil;
+        NSWindow *window = [NSApp windowWithWindowNumber:number];
+        if (window) return window; // Another application's window can lie in front.
     }
     return nil;
+}
+
+id AXBLightElementAtPoint(NSPoint point) {
+    NSWindow *window = WindowAt(point);
+    AXBPlace place;
+    if (!PlaceOf(window, &place)) return nil;
+    BOOL message = NO;
+    NSDictionary *facts = MessageFacts(place, &point, &message);
+    if (message) return ElementFor(window.windowNumber, nil, facts);
+    if (!IndexReady()) return nil;
+    CGPoint local = NSPointToCGPoint([place.view convertPointToLayer:[place.view convertPoint:[window convertPointFromScreen:point] fromView:nil]]);
+    if (!CGRectContainsPoint(place.view.layer.bounds, local)) return nil; // The title bar.
+    NSDictionary *form = MatchContext(place.form);
+    NSArray<NSString *> *path = nil;
+    facts = form ? HitIn(place, place.form, form[@"objects"], AXBIdentifierAppend(@"axb", @[form[@"name"]]), @[], [place.form convertPoint:local fromLayer:place.view.layer], 0, &path) : nil;
+    // A cell or tab is a place in its object: it keeps what was there when it was asked for.
+    return facts ? ElementFor(window.windowNumber, [facts[@"part"] boolValue] ? nil : path, facts) : nil;
 }
 
 id AXBLightFocusedElement(void) {
@@ -759,8 +768,20 @@ static void Install(void) {
             @try {
                 id light = AXBLightElementAtPoint(point);
                 if (light) return light;
-                for (NSWindow *window in NSApp.orderedWindows)
-                    if (window.isVisible && !window.ignoresMouseEvents && NSPointInRect(point, window.frame)) return [window isKindOfClass:NSClassFromString(@"V4DNSWindow")] ? nil : Native(original(), window);
+                // AppKit's own search for the point reads the children of each window it tries, which
+                // wakes the bridge, and it tries a window a few points beyond its edges too. So ask
+                // one native window or the menu bar, and the application only far from 4D's windows.
+                Class forms = NSClassFromString(@"V4DNSWindow");
+                NSWindow *front = WindowAt(point);
+                if (front) {
+                    if ([front isKindOfClass:forms]) return nil;
+                    id answer = [front accessibilityHitTest:point];
+                    return answer == front ? nil : Native(answer, front);
+                }
+                for (NSScreen *screen in NSScreen.screens)
+                    if (NSPointInRect(point, screen.frame) && point.y > NSMaxY(screen.visibleFrame)) return [NSApp.mainMenu accessibilityHitTest:point];
+                for (NSWindow *window in NSApp.windows)
+                    if (window.isVisible && [window isKindOfClass:forms] && NSPointInRect(point, NSInsetRect(window.frame, -32, -32))) return nil;
                 return Native(original(), nil);
             } @catch (NSException *exception) { (void)exception; return nil; }
         });
