@@ -13,6 +13,7 @@ static std::atomic<NSInteger> AssistiveOverride{-1};
 static std::atomic<double> VoiceOverCheckedAt{0};
 static std::atomic<bool> VoiceOverCached{false};
 static NSString *Reason = @"";
+static std::atomic<double> ClientWokeAt{0};
 static NSMutableArray<dispatch_block_t> *Pending; // Guarded by Lock.
 static NSObject *Lock;
 static id UpdateObserver;
@@ -61,6 +62,7 @@ static void Activate(NSString *reason, BOOL now) {
         if (Active || Mode == AXBActivationOff) return;
         Active = true;
         Reason = reason;
+        if ([reason isEqual:@"accessibility client"]) ClientWokeAt = NSProcessInfo.processInfo.systemUptime;
         blocks = Pending;
         Pending = [NSMutableArray new];
     }
@@ -352,6 +354,11 @@ NSString *AXBHooksDescription(void) {
 }
 
 BOOL AXBActivationIsActive(void) { return Active; }
+
+BOOL AXBActivationJustWokenByClient(NSTimeInterval within) {
+    double woke = ClientWokeAt.load();
+    return Active && woke > 0 && NSProcessInfo.processInfo.systemUptime - woke < within;
+}
 
 void AXBWhenActive(dispatch_block_t block) {
     Setup();

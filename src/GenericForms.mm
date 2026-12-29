@@ -43,11 +43,14 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
             if (![object isKindOfClass:NSDictionary.class]) return;
             NSMutableDictionary *info = [@{@"page": @(number)} mutableCopy];
             for (NSString *key in @[@"type", @"text", @"tooltip", @"placeholder", @"enterable", @"width", @"height", @"style", @"showHeaders", @"headerHeight", @"detailForm", @"listForm", @"display", @"picture", @"icon",
-                                    @"pluginAreaKind"])
+                                    @"pluginAreaKind", @"left", @"top", @"focusable", @"multiline", @"dataSource", @"table", @"rowHeight"])
                 if (object[key] && ![object[key] isKindOfClass:NSDictionary.class] && ![object[key] isKindOfClass:NSArray.class]) info[key] = object[key];
             // The object's own accessibility label, kept in its definition beside 4D's properties.
             NSDictionary *metadata = [object[@"axb"] isKindOfClass:NSDictionary.class] ? object[@"axb"] : nil;
             if ([metadata[@"label"] isKindOfClass:NSString.class] && [metadata[@"label"] length]) info[@"label"] = metadata[@"label"];
+            if ([metadata[@"automationKey"] isKindOfClass:NSString.class] && [metadata[@"automationKey"] length]) info[@"automationKey"] = metadata[@"automationKey"];
+            if ([metadata[@"protected"] isEqual:@YES]) info[@"protected"] = @YES;
+            if (metadata[@"keyProperty"] || metadata[@"keyColumn"]) info[@"rowKeys"] = @YES;
             // A list box's columns: their titles and widths, as defined.
             if ([object[@"columns"] isKindOfClass:NSArray.class]) {
                 NSMutableArray *columns = [NSMutableArray new];
@@ -56,7 +59,10 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
                     NSDictionary *header = [column[@"header"] isKindOfClass:NSDictionary.class] ? column[@"header"] : nil;
                     // A title's "\\" is 4D's line break.
                     NSString *title = [header[@"text"] isKindOfClass:NSString.class] ? [header[@"text"] stringByReplacingOccurrencesOfString:@"\\" withString:@" "] : @"";
-                    [columns addObject:@{@"header": title,
+                    NSDictionary *columnMetadata = [column[@"axb"] isKindOfClass:NSDictionary.class] ? column[@"axb"] : nil;
+                    NSString *columnKey = [columnMetadata[@"automationKey"] isKindOfClass:NSString.class] && [columnMetadata[@"automationKey"] length] ? columnMetadata[@"automationKey"]
+                                        : [column[@"name"] isKindOfClass:NSString.class] ? column[@"name"] : @"";
+                    [columns addObject:@{@"header": title, @"key": columnKey,
                                          // A column without a width is drawn at its minimum width.
                                          @"width": [column[@"width"] isKindOfClass:NSNumber.class] ? column[@"width"] :
                                                    [column[@"minWidth"] isKindOfClass:NSNumber.class] ? column[@"minWidth"] : @80,
@@ -1024,6 +1030,15 @@ void AXBGenericFormsEnableForTesting(NSDictionary<NSString *, NSDictionary *> *d
     Forms = forms; FormsByObject = byObject;
     ObserveWindows();
 }
+
+NSDictionary<NSString *, NSDictionary *> *AXBGenericFormsObjects(NSDictionary *definition) { return ObjectsOf(definition); }
+NSString *AXBGenericFormsPlain(id text) { return Plain(text); }
+NSString *AXBGenericFormsPictureName(id path) { return PictureName(path); }
+NSRect AXBGenericFormsObjectArea(CALayer *layer, NSDictionary *info) { return ObjectArea(layer, info ?: @{}); }
+NSNumber *AXBGenericFormsDrawnState(CALayer *layer, CGFloat inset) { return DrawnState(layer, inset); }
+NSDictionary *AXBGenericFormsListbox(CALayer *layer, NSDictionary *info) { return ListboxModel(layer, info, ObjectArea(layer, info)); }
+NSArray<NSDictionary *> *AXBGenericFormsTabs(CALayer *layer, NSString *key) { return TabEntries(layer, key); }
+NSString *AXBGenericFormsFocusedObject(NSWindow *window, CALayer *form) { return RecordedFocus(window, form); }
 
 NSDictionary *AXBGenericListboxEntry(CALayer *layer, NSDictionary *info, NSString *key, NSString *label, NSString *objectName) {
     if (!layer || !key) return nil;

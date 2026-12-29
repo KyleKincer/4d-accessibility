@@ -4,6 +4,7 @@
 #import "Grid.h"
 #import "BridgePrivate.h"
 #import "Identifiers.h"
+#import "LightAnswers.h"
 #include "Limits.h"
 #import "NativeLayout.h"
 #import "MessageDialogs.h"
@@ -1796,6 +1797,7 @@ void AXBInitialize(void) {
         }
     });
     AXBActivationInitialize();
+    AXBLightInitialize();
     // 4D can close and reopen a database while this bundle remains loaded.
     // Shutdown has retired old sessions and completed native-view cleanup.
     @synchronized(registryLock) { stopped = NO; }
@@ -1803,6 +1805,7 @@ void AXBInitialize(void) {
 
 void AXBShutdown(void) {
     Init();
+    AXBLightShutdown();
     @synchronized(registryLock) {
         stopped = YES;
         for (AXBSession *s in sessions.allValues) [s invalidate];

@@ -1,0 +1,829 @@
+#import "LightAnswers.h"
+#import "Activation.h"
+#import "DrawnText.h"
+#import "FormCatalog.h"
+#import "GenericForms.h"
+#import "Identifiers.h"
+#import "InternalForms.h"
+#import "MessageDialogs.h"
+#include <algorithm>
+#include <atomic>
+#include <objc/runtime.h>
+#include <unordered_map>
+#include <vector>
+
+// Everything below runs on the main thread, except the index's loading.
+
+static BOOL Enabled;
+static std::atomic<int> IndexState{0}; // 0 not loaded, 1 loading, 2 ready.
+
+// MARK: The index of the project's forms
+
+// Which forms hold each object name: enough to tell which form a window draws. The definitions
+// themselves are read again when a form is first matched, so the index stays small.
+struct AXBIndexEntry { uint64_t name; uint32_t form; };
+static std::vector<AXBIndexEntry> Index; // Sorted by name; read only once IndexState is 2.
+static NSArray<NSString *> *IndexKeys;
+static NSCache<NSString *, NSDictionary *> *Definitions;
+static NSMutableDictionary<NSString *, NSDictionary *> *Matches; // By the names a form draws.
+
+static uint64_t NameHash(NSString *name) {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (const char *c = name.UTF8String; c && *c; c++) hash = (hash ^ (uint8_t)*c) * 0x100000001b3ULL;
+    return hash;
+}
+
+static void BuildIndex(void) {
+    NSArray<NSString *> *keys = AXBFormCatalogKeys();
+    std::vector<AXBIndexEntry> index;
+    for (NSUInteger i = 0; i < keys.count; i++) @autoreleasepool {
+        NSArray *pages = AXBFormCatalogDefinition(keys[i])[@"pages"];
+        if (![pages isKindOfClass:NSArray.class]) continue;
+        for (id page in pages) {
+            NSDictionary *objects = [page isKindOfClass:NSDictionary.class] ? page[@"objects"] : nil;
+            if (![objects isKindOfClass:NSDictionary.class]) continue;
+            for (NSString *name in objects) index.push_back({NameHash(name), (uint32_t)i});
+        }
+    }
+    std::sort(index.begin(), index.end(), [](const AXBIndexEntry &a, const AXBIndexEntry &b) { return a.name != b.name ? a.name < b.name : a.form < b.form; });
+    index.erase(std::unique(index.begin(), index.end(), [](const AXBIndexEntry &a, const AXBIndexEntry &b) { return a.name == b.name && a.form == b.form; }), index.end());
+    index.shrink_to_fit();
+    Index = std::move(index);
+    IndexKeys = keys;
+    IndexState = 2;
+}
+
+static BOOL IndexReady(void) {
+    int none = 0;
+    if (IndexState.compare_exchange_strong(none, 1)) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ BuildIndex(); });
+    return IndexState == 2;
+}
+
+// A form as the answers use it: the name the bridge publishes it under, and its objects.
+static NSDictionary *FormNamed(NSString *key) {
+    if (!Definitions) { Definitions = [NSCache new]; Definitions.countLimit = 64; }
+    NSDictionary *form = [Definitions objectForKey:key];
+    if (form) return form;
+    NSDictionary *definition = AXBFormCatalogDefinition(key);
+    if (!definition) return nil;
+    NSDictionary *options = [definition[@"axb"] isKindOfClass:NSDictionary.class] ? definition[@"axb"] : nil;
+    NSString *stored = [options[@"automationKey"] isKindOfClass:NSString.class] && [options[@"automationKey"] length] ? options[@"automationKey"] : nil;
+    form = @{@"name": stored ?: key.lastPathComponent, @"objects": AXBGenericFormsObjects(definition)};
+    [Definitions setObject:form forKey:key];
+    return form;
+}
+
+// An object's own rectangle in its layer, as AXBGenericFormsObjectArea finds it, also where the
+// window's size or code has made it larger or smaller than its definition: the margin 4D draws
+// around an object depends on its type alone.
+static NSRect ObjectRect(CALayer *layer, NSDictionary *info) {
+    NSRect bounds = NSRectFromCGRect(layer.bounds);
+    NSString *type = info[@"type"];
+    CALayer *inner = [type isEqual:@"subform"] ? AXBInternalSubformContext(layer) : nil;
+    if (inner) return NSRectFromCGRect(inner.frame);
+    CGFloat wide = NSWidth(bounds) - [info[@"width"] doubleValue], high = NSHeight(bounds) - [info[@"height"] doubleValue];
+    if (wide >= 0 && wide <= 34 && high >= 0 && high <= 34) return AXBGenericFormsObjectArea(layer, info);
+    CGFloat before = 0, after = 0;
+    if ([type isEqual:@"input"] || [type isEqual:@"combo"]) { before = 10; after = 23; }
+    else if ([type isEqual:@"listbox"]) before = after = 5;
+    if (NSWidth(bounds) <= before + after || NSHeight(bounds) <= before + after) return bounds;
+    return NSMakeRect(NSMinX(bounds) + before, NSMinY(bounds) + after, NSWidth(bounds) - before - after, NSHeight(bounds) - before - after);
+}
+
+// How many of a form's drawn objects lie where a definition puts them.
+static NSUInteger Placed(CALayer *context, NSDictionary<NSString *, NSDictionary *> *objects) {
+    NSUInteger count = 0;
+    CGFloat height = NSHeight(context.bounds);
+    for (CALayer *layer in context.sublayers) {
+        NSDictionary *info = layer.name ? objects[layer.name] : nil;
+        if (!info) continue;
+        NSRect area = NSOffsetRect(AXBGenericFormsObjectArea(layer, info), NSMinX(layer.frame), NSMinY(layer.frame));
+        if (fabs(NSMinX(area) - [info[@"left"] doubleValue]) <= 1 && fabs(height - NSMaxY(area) - [info[@"top"] doubleValue]) <= 1 &&
+            fabs(NSWidth(area) - [info[@"width"] doubleValue]) <= 1) count++;
+    }
+    return count;
+}
+
+// The form a context draws: the one that defines its objects, and of several, the one that puts
+// them where they are. Forms that only their names tell apart leave the name unknown, "form", as
+// the bridge publishes a form it cannot name: a wrong name would be worse.
+static NSDictionary *MatchContext(CALayer *context) {
+    NSMutableArray<NSString *> *names = [NSMutableArray new];
+    for (CALayer *layer in context.sublayers) if (layer.name.length) [names addObject:layer.name];
+    if (!names.count) return nil;
+    NSString *signature = [names componentsJoinedByString:@"\n"];
+    NSDictionary *known = Matches[signature];
+    if (known) return known;
+    std::unordered_map<uint32_t, NSUInteger> votes;
+    for (NSString *name in names) {
+        uint64_t hash = NameHash(name);
+        auto at = std::lower_bound(Index.begin(), Index.end(), hash, [](const AXBIndexEntry &entry, uint64_t value) { return entry.name < value; });
+        for (; at != Index.end() && at->name == hash; ++at) votes[at->form]++;
+    }
+    NSUInteger top = 0;
+    for (const auto &vote : votes) top = MAX(top, vote.second);
+    NSDictionary *match = @{@"name": @"form", @"objects": @{}};
+    // Code can add objects to a form as it runs, so not every one need be defined.
+    if (top && top * 10 >= names.count * 8) {
+        std::vector<uint32_t> tied;
+        for (const auto &vote : votes) if (vote.second == top) tied.push_back(vote.first);
+        std::sort(tied.begin(), tied.end());
+        if (tied.size() <= 32) {
+            NSMutableArray<NSDictionary *> *best = [NSMutableArray new];
+            NSUInteger placed = 0;
+            for (uint32_t form : tied) {
+                NSDictionary *candidate = FormNamed(IndexKeys[form]);
+                if (!candidate) continue;
+                NSUInteger count = tied.size() > 1 ? Placed(context, candidate[@"objects"]) : 0;
+                if (count > placed) { [best removeAllObjects]; placed = count; }
+                if (count == placed) [best addObject:candidate];
+            }
+            NSSet *published = [NSSet setWithArray:[best valueForKey:@"name"]];
+            if (published.count == 1) match = best.firstObject;
+            else if (best.count) match = @{@"name": @"form", @"objects": best.firstObject[@"objects"]};
+        }
+    }
+    if (!Matches || Matches.count > 512) Matches = [NSMutableDictionary new];
+    Matches[signature] = match;
+    return match;
+}
+
+// A subform's form: the one its definition names while it draws that one's objects. Code can
+// show another in its place.
+static NSDictionary *MatchSubform(CALayer *context, NSDictionary *info) {
+    NSString *detail = [info[@"detailForm"] isKindOfClass:NSString.class] ? info[@"detailForm"] : nil;
+    if (detail.length) {
+        NSInteger table = [info[@"table"] isKindOfClass:NSNumber.class] ? [info[@"table"] integerValue] : 0;
+        NSDictionary *form = table > 0 ? FormNamed([NSString stringWithFormat:@"TableForms/%ld/%@", (long)table, detail]) : nil;
+        if (!form) form = FormNamed([@"Forms/" stringByAppendingString:detail]);
+        NSUInteger total = 0, held = 0;
+        for (CALayer *layer in context.sublayers) if (layer.name.length) { total++; if (form[@"objects"][layer.name]) held++; }
+        if (form && total && held * 10 >= total * 8) return form;
+    }
+    return MatchContext(context);
+}
+
+// MARK: Elements
+
+// Windows that announced they are closing, by number: they get no more answers.
+static NSMutableIndexSet *Closing;
+static id CloseObserver;
+
+// Where an element's object is: names and a number only, resolved again at each use, so that no
+// reference to a window, view or layer outlives the request that made it.
+@interface AXBLightElement : NSAccessibilityElement
+@property(nonatomic) NSInteger windowNumber;
+@property(nonatomic, copy) NSArray<NSString *> *layerPath;
+@property(nonatomic, copy) NSDictionary *facts;
+@property(nonatomic) NSTimeInterval readAt;
+// The whole text of the field from 4D's editor, last read while it had the focus.
+@property(nonatomic, copy) NSString *editorText;
+// Once a field has drawn a password's marks, it never reports a value again.
+@property(nonatomic) BOOL secure;
+- (void)refresh;
+@end
+
+static NSMutableDictionary<NSString *, AXBLightElement *> *Elements;
+static NSMutableArray<NSString *> *ElementOrder;
+static const NSUInteger ElementLimit = 512;
+static std::atomic<bool> NotificationWanted{false};
+
+static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *path);
+
+@implementation AXBLightElement
+- (void)refresh {
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (!NSThread.isMainThread || !self.layerPath || now - self.readAt < 0.02) return;
+    self.readAt = now;
+    // A window that closed leaves the last facts: the client can still learn what it clicked.
+    NSDictionary *facts = DescribePath(self.windowNumber, self.layerPath);
+    if ([facts[@"identifier"] isEqual:self.facts[@"identifier"]]) [self adopt:facts];
+}
+- (void)adopt:(NSDictionary *)facts {
+    if ([facts[@"secure"] boolValue]) self.secure = YES;
+    NSMutableDictionary *kept = [facts mutableCopy];
+    if (self.secure) { self.editorText = nil; [kept removeObjectForKey:@"value"]; [kept removeObjectForKey:@"complete"]; }
+    else if ([facts[@"complete"] boolValue]) self.editorText = facts[@"value"];
+    else if (self.editorText.length) {
+        // 4D draws only the part of a long value that fits: the editor held the rest.
+        NSString *drawn = facts[@"value"];
+        if ([drawn isKindOfClass:NSString.class] && drawn.length && [self.editorText containsString:drawn]) { kept[@"value"] = self.editorText; kept[@"complete"] = @YES; }
+        else self.editorText = nil;
+    }
+    self.facts = kept;
+}
+- (BOOL)isAccessibilityElement { return YES; }
+- (id)accessibilityWindow { return nil; }
+- (id)accessibilityTopLevelUIElement { return nil; }
+- (id)accessibilityParent { return NSApp; }
+- (NSArray *)accessibilityChildren { return @[]; }
+- (id)accessibilityHitTest:(NSPoint)point { (void)point; return self; }
+- (NSString *)accessibilityRole { return self.facts[@"role"]; }
+- (NSString *)accessibilitySubrole { return self.secure ? NSAccessibilitySecureTextFieldSubrole : self.facts[@"subrole"]; }
+- (NSString *)accessibilityIdentifier { return self.facts[@"identifier"]; }
+- (NSString *)accessibilityLabel { return self.facts[@"label"]; }
+- (NSString *)accessibilityHelp { return self.facts[@"help"]; }
+- (NSString *)accessibilityPlaceholderValue { return self.facts[@"placeholder"]; }
+- (id)accessibilityValue { [self refresh]; return self.facts[@"value"]; }
+- (NSRect)accessibilityFrame { return [self.facts[@"frame"] rectValue]; }
+- (BOOL)isAccessibilityEnabled { return ![self.facts[@"disabled"] boolValue]; }
+- (BOOL)isAccessibilityFocused { return AXBLightFocusedElement() == self; }
+- (BOOL)accessibilityShouldSendNotification:(NSString *)notification { (void)notification; NotificationWanted = true; return YES; }
+// These answers only describe: acting on a control wakes the bridge first.
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(accessibilityPerformPress) || selector == @selector(setAccessibilityValue:) || selector == @selector(setAccessibilityFocused:)) return NO;
+    return [super isAccessibilitySelectorAllowed:selector];
+}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wdeprecated-implementations"
+- (NSArray *)accessibilityAttributeNames {
+    NSArray *names = [super accessibilityAttributeNames];
+    return self.facts[@"complete"] || [self.facts[@"field"] boolValue] ? [names arrayByAddingObject:@"AXBValueComplete"] : names;
+}
+- (id)accessibilityAttributeValue:(NSString *)attribute {
+    if ([attribute isEqual:@"AXBValueComplete"]) { [self refresh]; return self.secure || ![self.facts[@"field"] boolValue] ? nil : @([self.facts[@"complete"] boolValue]); }
+    return [super accessibilityAttributeValue:attribute];
+}
+#pragma clang diagnostic pop
+@end
+
+// One element for each object of a window, so that a client can compare answers.
+static AXBLightElement *ElementFor(NSInteger windowNumber, NSArray<NSString *> *path, NSDictionary *facts) {
+    if (!facts[@"identifier"]) return nil;
+    if (!Elements) { Elements = [NSMutableDictionary new]; ElementOrder = [NSMutableArray new]; }
+    NSString *key = [NSString stringWithFormat:@"%ld %@ %@", (long)windowNumber, facts[@"identifier"], [path componentsJoinedByString:@"/"] ?: @""];
+    AXBLightElement *element = Elements[key];
+    if (element) [ElementOrder removeObject:key];
+    else {
+        element = [AXBLightElement new];
+        element.windowNumber = windowNumber;
+        element.layerPath = path;
+        Elements[key] = element;
+    }
+    [ElementOrder addObject:key];
+    if (ElementOrder.count > ElementLimit) { [Elements removeObjectForKey:ElementOrder.firstObject]; [ElementOrder removeObjectAtIndex:0]; }
+    [element adopt:facts];
+    element.readAt = NSProcessInfo.processInfo.systemUptime;
+    return element;
+}
+
+// MARK: Describing one object
+
+static NSString *Trimmed(NSString *text) { return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
+
+static NSString *Drawn(CALayer *layer) {
+    NSMutableArray *parts = [NSMutableArray new];
+    for (NSString *text in AXBDrawnTextForLayer(layer) ?: AXBDrawnTextWithThemedForLayer(layer)) if (Trimmed(text).length) [parts addObject:Trimmed(text)];
+    return [parts componentsJoinedByString:@" "];
+}
+
+static NSRect ScreenFrame(NSWindow *window, NSView *view, CALayer *layer, NSRect area) {
+    NSRect inView = NSRectFromCGRect([view.layer convertRect:NSRectToCGRect(area) fromLayer:layer]);
+    return [window convertRectToScreen:[view convertRect:[view convertRectFromLayer:inView] toView:nil]];
+}
+
+// 4D draws a password as marks. A field named for one is protected before it is typed in.
+static BOOL DrawsMarks(NSString *text) {
+    static NSCharacterSet *others;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ others = [NSCharacterSet characterSetWithCharactersInString:@"*\u2022\u25CF"].invertedSet; });
+    return text.length && [text rangeOfCharacterFromSet:others].location == NSNotFound;
+}
+static BOOL NamesPassword(NSDictionary *info, NSString *name) {
+    if ([info[@"protected"] boolValue]) return YES;
+    for (id text in @[name ?: @"", info[@"dataSource"] ?: @"", info[@"placeholder"] ?: @"", info[@"label"] ?: @""])
+        if ([text isKindOfClass:NSString.class] && [text rangeOfString:@"pass ?(word|code|phrase|wd)|(^|[^a-z])(pwd|pin|cvv|cvc)([^a-z]|$)" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+    return NO;
+}
+
+// The words of the field or variable a control shows, as the bridge names a control nothing labels.
+static NSString *SourceName(NSDictionary *info) {
+    if (![info[@"dataSource"] isKindOfClass:NSString.class]) return nil;
+    NSString *source = [info[@"dataSource"] stringByReplacingOccurrencesOfString:@":(C[0-9]+|K[0-9]+:[0-9]+|[0-9]+)|^\\[[^\\]]*\\]|^Form\\." withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, [info[@"dataSource"] length])];
+    source = [source stringByReplacingOccurrencesOfString:@"^\\[[^\\]]*\\]|^Form\\." withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, source.length)];
+    return AXBGenericFormsObjectName(source, NO);
+}
+
+// The caption on a field's left, or just above it.
+static NSString *CaptionFor(CALayer *layer, NSRect area, CALayer *context, NSDictionary *objects) {
+    NSRect field = NSOffsetRect(area, NSMinX(layer.frame), NSMinY(layer.frame));
+    NSString *best = nil;
+    CGFloat distance = CGFLOAT_MAX;
+    for (CALayer *other in context.sublayers) {
+        NSDictionary *info = other.name ? objects[other.name] : nil;
+        if (other.hidden || !([info[@"type"] isEqual:@"text"] || [info[@"type"] isEqual:@"groupBox"])) continue;
+        NSRect text = NSOffsetRect(ObjectRect(other, info), NSMinX(other.frame), NSMinY(other.frame));
+        CGFloat gap = CGFLOAT_MAX;
+        if (fabs(NSMidY(text) - NSMidY(field)) < 10 && NSMaxX(text) <= NSMinX(field) + 20) gap = NSMinX(field) - NSMaxX(text);
+        else if (NSMinX(text) < NSMaxX(field) && NSMaxX(text) > NSMinX(field)) {
+            CGFloat above = NSMinY(text) - NSMaxY(field);
+            if (above >= -4 && above < 30) gap = above + 40;
+        }
+        if (gap < -20 || gap >= 120 || gap >= distance) continue;
+        NSString *title = AXBGenericFormsPlain(Drawn(other)) ?: AXBGenericFormsPlain(info[@"text"]);
+        if (!title || [title rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location == NSNotFound) continue;
+        distance = gap; best = title;
+    }
+    return [best stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@": "]];
+}
+
+// The whole text of the focused field, from 4D's editor. It is used only where 4D already drew a
+// part of it: a password's editor holds the password, and what 4D drew tells it apart.
+static NSString *EditorText(NSWindow *window, NSString *drawn) {
+    id client = window.firstResponder;
+    if (!window.isKeyWindow || !drawn.length || DrawsMarks(drawn) || ![client conformsToProtocol:@protocol(NSTextInputClient)]) return nil;
+    if (![client respondsToSelector:@selector(attributedSubstringForProposedRange:actualRange:)] || [client hasMarkedText]) return nil;
+    NSString *text = [[client attributedSubstringForProposedRange:NSMakeRange(0, 65536) actualRange:NULL] string];
+    return [text containsString:drawn] ? text : nil;
+}
+
+// The definition's column each drawn column is: by its title, or by its width when its title
+// is not unique, in order. A column that neither settles is left out.
+static NSArray<NSString *> *ColumnKeys(NSArray<NSDictionary *> *drawn, NSArray<NSDictionary *> *defined) {
+    NSMutableArray<NSString *> *keys = [NSMutableArray new];
+    NSUInteger from = 0;
+    for (NSDictionary *column in drawn) {
+        NSString *title = [column[@"header"] stringByReplacingOccurrencesOfString:@" " withString:@""];
+        NSUInteger found = NSNotFound, count = 0;
+        for (NSUInteger i = from; i < defined.count; i++) {
+            NSString *header = [defined[i][@"header"] stringByReplacingOccurrencesOfString:@" " withString:@""];
+            if (title.length ? ![header isEqual:title] : fabs([defined[i][@"width"] doubleValue] - [column[@"width"] doubleValue]) > 3 || header.length) continue;
+            if (!count++) found = i;
+        }
+        // Of columns with the same title, the one of the drawn width.
+        if (count > 1) {
+            NSUInteger same = 0, at = NSNotFound;
+            for (NSUInteger i = from; i < defined.count; i++) {
+                NSString *header = [defined[i][@"header"] stringByReplacingOccurrencesOfString:@" " withString:@""];
+                if ([header isEqual:title ?: @""] && fabs([defined[i][@"width"] doubleValue] - [column[@"width"] doubleValue]) <= 3 && !same++) at = i;
+            }
+            found = same == 1 ? at : NSNotFound;
+        }
+        [keys addObject:found == NSNotFound ? @"" : defined[found][@"key"] ?: @""];
+        if (found != NSNotFound) from = found + 1;
+    }
+    return keys;
+}
+
+// Whether a list box shows its first row: it has no vertical scroll bar, or the thumb 4D draws in
+// it is at the top. Only then is a row's place on screen its place in the list.
+static BOOL AtTop(CALayer *layer, AXBInternalFormOverlay *reader) {
+    CALayer *bar = AXBInternalFormChild(layer, @"vertical_scrollbar");
+    if (!bar || bar.hidden) return YES;
+    CGFloat top = 0, bottom = 1;
+    if (![reader thumbOfLayer:layer top:&top bottom:&bottom]) return NO;
+    return top <= 0.001;
+}
+
+// The cell of a list box at a point, in the bridge's grid identifiers; nil when no row or column
+// is certain there.
+static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, AXBInternalFormOverlay *reader) {
+    NSRect object = ObjectRect(layer, info);
+    NSMutableDictionary *sized = [info mutableCopy];
+    sized[@"width"] = @(NSWidth(object)); sized[@"height"] = @(NSHeight(object));
+    NSDictionary *model = AXBGenericFormsListbox(layer, sized);
+    NSArray<NSDictionary *> *columns = model[@"columns"], *rows = model[@"rows"];
+    if (!rows.count) return nil;
+    NSUInteger column = NSNotFound, row = NSNotFound;
+    for (NSUInteger i = 0; i < columns.count; i++) {
+        CGFloat x = [columns[i][@"x"] doubleValue];
+        if (point.x >= x && point.x < x + [columns[i][@"width"] doubleValue]) column = i;
+    }
+    NSRect first = [rows.firstObject[@"area"] rectValue], header = [model[@"header"] rectValue];
+    for (NSUInteger i = 0; i < rows.count; i++) if (point.y >= NSMinY([rows[i][@"area"] rectValue]) && point.y < NSMaxY([rows[i][@"area"] rectValue])) row = i;
+    if (column == NSNotFound) return nil;
+    NSMutableArray<NSDictionary *> *defined = [NSMutableArray new];
+    for (NSDictionary *item in info[@"columns"]) if (![item[@"hidden"] boolValue]) [defined addObject:item];
+    NSString *key = ColumnKeys(columns, defined)[column];
+    if (!key.length) return nil;
+    if (row == NSNotFound) {
+        if (NSHeight(header) > 0 && point.y > NSMaxY(first)) return @{@"identifier": AXBIdentifierAppend(table, @[@"header", key]), @"role": NSAccessibilityButtonRole,
+                                                                      @"label": columns[column][@"header"], @"area": [NSValue valueWithRect:NSMakeRect([columns[column][@"x"] doubleValue], NSMinY(header), [columns[column][@"width"] doubleValue], NSHeight(header))]};
+        return nil;
+    }
+    NSRect area = [rows[row][@"area"] rectValue];
+    // Rows that draw no text leave a gap: count rows by their height, not by those found.
+    NSInteger place = lround((NSMinY(first) - NSMinY(area)) / NSHeight(area)) + 1;
+    // The first row must be the one just below the titles.
+    CGFloat band = [info[@"headerHeight"] doubleValue];
+    if (band <= 0 && ![info[@"showHeaders"] isEqual:@NO]) band = 22;
+    NSInteger skipped = MAX(0, lround((NSMaxY(object) - band - NSMaxY(first)) / NSHeight(first)));
+    place += skipped;
+    // Lists the definition gives row keys of their own are numbered by those, which only 4D knows.
+    BOOL absolute = ![info[@"rowKeys"] boolValue] && AtTop(layer, reader);
+    NSString *number = [NSString stringWithFormat:@"%ld", (long)place];
+    NSArray *cells = rows[row][@"cells"];
+    return @{@"identifier": AXBIdentifierAppend(table, absolute ? @[@"cell", number, key] : @[@"visible", number, key]), @"role": NSAccessibilityCellRole,
+             @"value": column < cells.count ? cells[column] : @"",
+             @"area": [NSValue valueWithRect:NSMakeRect([columns[column][@"x"] doubleValue], NSMinY(area), [columns[column][@"width"] doubleValue], NSHeight(area))]};
+}
+
+typedef struct { __unsafe_unretained NSWindow *window; __unsafe_unretained NSView *view; __unsafe_unretained CALayer *form; } AXBPlace;
+
+static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *objects, CALayer *layer, NSString *base, const CGPoint *point, BOOL focused) {
+    NSDictionary *info = objects[layer.name] ?: @{};
+    NSString *type = info[@"type"] ?: @"";
+    NSString *identifier = AXBIdentifierAppend(base, @[info[@"automationKey"] ?: layer.name]);
+    NSRect area = ObjectRect(layer, info);
+    NSString *drawn = Drawn(layer), *stored = AXBGenericFormsPlain(info[@"label"]), *help = AXBGenericFormsPlain(info[@"tooltip"]);
+    NSMutableDictionary *facts = [@{@"identifier": identifier} mutableCopy];
+    if (help) facts[@"help"] = help;
+    NSString *label = nil;
+    if ([type isEqual:@"button"] || [type isEqual:@"pictureButton"]) {
+        facts[@"role"] = NSAccessibilityButtonRole;
+        label = stored ?: AXBGenericFormsPlain(drawn) ?: AXBGenericFormsPlain(info[@"text"]) ?: help ?: AXBGenericFormsObjectName(layer.name, YES) ?: AXBGenericFormsPictureName(info[@"picture"] ?: info[@"icon"]);
+    } else if ([type isEqual:@"checkbox"] || [type isEqual:@"radio"]) {
+        facts[@"role"] = [type isEqual:@"radio"] ? NSAccessibilityRadioButtonRole : NSAccessibilityCheckBoxRole;
+        label = stored ?: AXBGenericFormsPlain(drawn) ?: AXBGenericFormsPlain(info[@"text"]) ?: help;
+        if (!info[@"style"] || [info[@"style"] isEqual:@"regular"]) {
+            NSNumber *state = AXBGenericFormsDrawnState(layer, NSMinX(area));
+            if (state) facts[@"value"] = state;
+        }
+    } else if ([type isEqual:@"input"] || [type isEqual:@"combo"]) {
+        BOOL combo = [type isEqual:@"combo"];
+        facts[@"role"] = combo ? NSAccessibilityComboBoxRole : [info[@"multiline"] isEqual:@"yes"] ? NSAccessibilityTextAreaRole : NSAccessibilityTextFieldRole;
+        NSString *placeholder = AXBGenericFormsPlain(info[@"placeholder"]);
+        if (placeholder) facts[@"placeholder"] = placeholder;
+        label = stored ?: CaptionFor(layer, area, context, objects) ?: placeholder ?: help ?: SourceName(info);
+        if (NamesPassword(info, layer.name) || DrawsMarks(drawn)) { facts[@"secure"] = @YES; facts[@"role"] = NSAccessibilityTextFieldRole; }
+        else {
+            NSString *whole = focused ? EditorText(place.window, drawn) : nil;
+            facts[@"field"] = @YES;
+            facts[@"value"] = whole ?: placeholder && [drawn isEqual:placeholder] ? whole ?: @"" : drawn;
+            if (whole) facts[@"complete"] = @YES;
+        }
+    } else if ([type isEqual:@"dropdown"]) {
+        facts[@"role"] = NSAccessibilityPopUpButtonRole;
+        label = stored ?: help ?: CaptionFor(layer, area, context, objects) ?: SourceName(info);
+        facts[@"value"] = drawn;
+    } else if ([type isEqual:@"listbox"]) {
+        facts[@"role"] = NSAccessibilityTableRole;
+        label = stored ?: help ?: AXBGenericFormsObjectName(layer.name, NO);
+        if (point) {
+            // The overlay only reads the scroll bar 4D drew; it is never put in a window.
+            static AXBInternalFormOverlay *reader;
+            if (!reader) reader = [[AXBInternalFormOverlay alloc] initWithFormView:nil prefix:@""];
+            NSDictionary *cell = CellAt(layer, info, *point, identifier, reader);
+            if (cell) { [facts removeObjectForKey:@"help"]; label = cell[@"label"]; [facts addEntriesFromDictionary:cell]; facts[@"part"] = @YES; if (cell[@"area"]) area = [cell[@"area"] rectValue]; }
+        }
+    } else if ([type isEqual:@"tab"]) {
+        facts[@"role"] = NSAccessibilityTabGroupRole;
+        label = stored ?: help;
+        NSArray<NSDictionary *> *tabs = point ? AXBGenericFormsTabs(layer, @"") : nil;
+        for (NSUInteger i = 0; i < tabs.count; i++) {
+            NSRect tab = [tabs[i][@"area"] rectValue];
+            if (!NSPointInRect(NSPointFromCGPoint(*point), tab)) continue;
+            facts[@"identifier"] = AXBIdentifierAppend(identifier, @[@"tab", [NSString stringWithFormat:@"%lu", (unsigned long)i + 1]]);
+            facts[@"role"] = NSAccessibilityRadioButtonRole; facts[@"subrole"] = NSAccessibilityTabButtonSubrole;
+            if (tabs[i][@"checked"]) facts[@"value"] = tabs[i][@"checked"];
+            facts[@"part"] = @YES;
+            label = tabs[i][@"label"]; area = tab;
+        }
+    } else if ([type isEqual:@"text"]) {
+        facts[@"role"] = NSAccessibilityStaticTextRole;
+        facts[@"value"] = AXBGenericFormsPlain(drawn) ?: AXBGenericFormsPlain(info[@"text"]) ?: @"";
+        label = stored;
+    } else if ([type isEqual:@"picture"]) {
+        facts[@"role"] = NSAccessibilityImageRole;
+        label = stored ?: help;
+    } else {
+        // AreaList Pro areas and list subforms are tables 4D or a plugin draws whole.
+        BOOL table = ([type isEqual:@"subform"] && info[@"listForm"]) || [info[@"pluginAreaKind"] isEqual:@"%AreaListPro"];
+        facts[@"role"] = table ? NSAccessibilityTableRole : NSAccessibilityGroupRole;
+        label = stored ?: help;
+    }
+    if (label.length) facts[@"label"] = label;
+    facts[@"frame"] = [NSValue valueWithRect:ScreenFrame(place.window, place.view, layer, area)];
+    return facts;
+}
+
+// MARK: Finding objects
+
+static BOOL Interactive(NSDictionary *info) {
+    NSString *type = info[@"type"];
+    if ([type isEqual:@"input"] || [type isEqual:@"combo"]) return ![info[@"enterable"] isEqual:@NO];
+    return type && ![@[@"text", @"picture", @"rectangle", @"line", @"oval", @"groupBox", @"subform", @"splitter", @"progress"] containsObject:type];
+}
+static BOOL Decoration(NSDictionary *info) { return !info[@"type"] || [@[@"rectangle", @"line", @"oval", @"groupBox", @"subform"] containsObject:info[@"type"]]; }
+
+// The control a click at the point reaches: the frontmost that takes clicks, else the frontmost
+// text or picture. Nil over an empty background.
+static NSDictionary *HitIn(AXBPlace place, CALayer *context, NSDictionary *objects, NSString *base, NSArray<NSString *> *path, CGPoint point, NSUInteger depth, NSArray<NSString *> **found) {
+    NSDictionary *passive = nil;
+    NSArray<NSString *> *passivePath = nil;
+    for (CALayer *layer in context.sublayers.reverseObjectEnumerator) {
+        if (!layer.name.length || layer.hidden || !CGRectContainsPoint(layer.frame, point)) continue;
+        NSDictionary *info = objects[layer.name];
+        CGPoint local = [layer convertPoint:point fromLayer:context];
+        if (!NSPointInRect(NSPointFromCGPoint(local), ObjectRect(layer, info))) continue;
+        NSArray *own = [path arrayByAddingObject:layer.name];
+        if ([info[@"type"] isEqual:@"subform"]) {
+            CALayer *inner = AXBInternalSubformContext(layer);
+            if (inner && depth < 8) {
+                NSArray *deeper = nil;
+                NSDictionary *hit = HitIn(place, inner, MatchSubform(inner, info)[@"objects"], AXBIdentifierAppend(base, @[info[@"automationKey"] ?: layer.name]), own,
+                                          [inner convertPoint:point fromLayer:context], depth + 1, &deeper);
+                if (hit && ![hit[@"passive"] boolValue]) { *found = deeper; return hit; }
+                if (hit && !passive) { passive = hit; passivePath = deeper; }
+                continue;
+            }
+            if (!info[@"listForm"]) continue;
+        } else if (!Interactive(info)) {
+            if (Decoration(info) || passive) continue;
+            NSMutableDictionary *facts = [Describe(place, context, objects, layer, base, &local, NO) mutableCopy];
+            facts[@"passive"] = @YES;
+            passive = facts; passivePath = own;
+            continue;
+        }
+        *found = own;
+        return Describe(place, context, objects, layer, base, &local, NO);
+    }
+    *found = passivePath;
+    return passive;
+}
+
+static void FindNamed(CALayer *context, NSString *name, NSArray<NSString *> *path, NSUInteger depth, NSMutableArray<NSArray<NSString *> *> *found) {
+    for (CALayer *layer in context.sublayers) {
+        if (!layer.name.length || layer.hidden) continue;
+        if ([layer.name isEqual:name]) [found addObject:[path arrayByAddingObject:name]];
+        CALayer *inner = depth < 8 ? AXBInternalSubformContext(layer) : nil;
+        if (inner) FindNamed(inner, name, [path arrayByAddingObject:layer.name], depth + 1, found);
+    }
+}
+
+// The form a window draws, unless the window is closing.
+static BOOL PlaceOf(NSWindow *window, AXBPlace *place) {
+    if (!window || !window.isVisible || [Closing containsIndex:(NSUInteger)MAX(window.windowNumber, 0)]) return NO;
+    NSView *view = AXBIntegratedFormView(window);
+    CALayer *form = view ? AXBInternalFormContext(view) : nil;
+    if (!form) return NO;
+    *place = {window, view, form};
+    return YES;
+}
+
+// The object at the end of a path of layer names, as it is now.
+static NSDictionary *DescribeIn(AXBPlace place, NSArray<NSString *> *path, BOOL focused) {
+    CALayer *context = place.form;
+    NSDictionary *form = MatchContext(context);
+    if (!form) return nil;
+    NSDictionary *objects = form[@"objects"];
+    NSString *base = AXBIdentifierAppend(@"axb", @[form[@"name"]]);
+    for (NSUInteger i = 0; i < path.count; i++) {
+        CALayer *layer = AXBInternalFormChild(context, path[i]);
+        if (!layer) return nil;
+        if (i + 1 == path.count) return Describe(place, context, objects, layer, base, NULL, focused);
+        CALayer *inner = AXBInternalSubformContext(layer);
+        if (!inner) return nil;
+        NSDictionary *info = objects[path[i]];
+        base = AXBIdentifierAppend(base, @[info[@"automationKey"] ?: path[i]]);
+        objects = MatchSubform(inner, info)[@"objects"];
+        context = inner;
+    }
+    return nil;
+}
+
+static NSArray<NSString *> *FocusedPath(AXBPlace place) {
+    NSString *name = AXBGenericFormsFocusedObject(place.window, place.form);
+    if (!name) return nil;
+    NSMutableArray<NSArray<NSString *> *> *found = [NSMutableArray new];
+    FindNamed(place.form, name, @[], 0, found);
+    if (found.count <= 1) return found.firstObject;
+    // Subforms can repeat a name: 4D's text input stands in the one with the focus.
+    id client = place.window.firstResponder;
+    if (![client conformsToProtocol:@protocol(NSTextInputClient)]) return nil;
+    NSRange selected = [client selectedRange];
+    if (selected.location == NSNotFound) return nil;
+    NSPoint caret = [client firstRectForCharacterRange:NSMakeRange(selected.location, 0) actualRange:NULL].origin;
+    for (NSArray *path in found)
+        if (NSPointInRect(caret, NSInsetRect([DescribeIn(place, path, NO)[@"frame"] rectValue], -2, -2))) return path;
+    return nil;
+}
+
+static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *path) {
+    AXBPlace place;
+    if (IndexState != 2 || !PlaceOf([NSApp windowWithWindowNumber:windowNumber], &place)) return nil;
+    return DescribeIn(place, path, place.window.isKeyWindow && [FocusedPath(place) isEqual:path]);
+}
+
+// A message or error window's control: with the point, the one there; without, the one Return
+// presses, or the Request field. Each button and the field carry the message as their help.
+static NSDictionary *MessageFacts(AXBPlace place, const NSPoint *point, BOOL *message) {
+    NSString *prefix = nil, *text = nil;
+    NSArray<NSDictionary *> *entries = AXBMessagesDescribe(place.form, &prefix, &text);
+    *message = entries != nil;
+    NSDictionary *chosen = nil;
+    if (point) {
+        for (NSDictionary *entry in entries) if (NSPointInRect(*point, ScreenFrame(place.window, place.view, entry[@"layer"], [entry[@"layer"] bounds]))) chosen = entry;
+    } else {
+        for (NSString *key in @[@"box", @"ok", @"bAbort"]) for (NSDictionary *entry in entries) if (!chosen && [entry[@"key"] isEqual:key]) chosen = entry;
+    }
+    if (!chosen) return nil;
+    CALayer *layer = chosen[@"layer"];
+    NSString *drawn = Drawn(layer);
+    NSMutableDictionary *facts = [@{@"identifier": [prefix stringByAppendingString:chosen[@"key"]], @"role": chosen[@"role"],
+                                    @"frame": [NSValue valueWithRect:ScreenFrame(place.window, place.view, layer, layer.bounds)]} mutableCopy];
+    if ([chosen[@"role"] isEqual:NSAccessibilityStaticTextRole]) facts[@"value"] = chosen[@"text"] ?: drawn;
+    else {
+        if (text.length) facts[@"help"] = text;
+        if ([chosen[@"role"] isEqual:NSAccessibilityTextFieldRole]) {
+            if (DrawsMarks(drawn)) facts[@"secure"] = @YES;
+            else {
+                NSString *whole = EditorText(place.window, drawn);
+                facts[@"field"] = @YES; facts[@"value"] = whole ?: drawn;
+                if (whole) facts[@"complete"] = @YES;
+            }
+        } else if (chosen[@"label"] || drawn.length) facts[@"label"] = chosen[@"label"] ?: drawn;
+    }
+    if (chosen[@"disabled"]) facts[@"disabled"] = chosen[@"disabled"];
+    return facts;
+}
+
+id AXBLightElementAtPoint(NSPoint point) {
+    for (NSWindow *window in NSApp.orderedWindows) {
+        if (!window.isVisible || window.ignoresMouseEvents || !NSPointInRect(point, window.frame)) continue;
+        AXBPlace place;
+        if (!PlaceOf(window, &place)) return nil;
+        BOOL message = NO;
+        NSDictionary *facts = MessageFacts(place, &point, &message);
+        if (message) return ElementFor(window.windowNumber, nil, facts);
+        if (!IndexReady()) return nil;
+        CGPoint local = NSPointToCGPoint([place.view convertPointToLayer:[place.view convertPoint:[window convertPointFromScreen:point] fromView:nil]]);
+        if (!CGRectContainsPoint(place.view.layer.bounds, local)) return nil; // The title bar.
+        NSDictionary *form = MatchContext(place.form);
+        NSArray<NSString *> *path = nil;
+        facts = form ? HitIn(place, place.form, form[@"objects"], AXBIdentifierAppend(@"axb", @[form[@"name"]]), @[], [place.form convertPoint:local fromLayer:place.view.layer], 0, &path) : nil;
+        if (!facts) return nil;
+        // A cell or tab is a place in its object: it keeps what was there when it was asked for.
+        return ElementFor(window.windowNumber, [facts[@"part"] boolValue] ? nil : path, facts);
+    }
+    return nil;
+}
+
+id AXBLightFocusedElement(void) {
+    AXBPlace place;
+    NSWindow *window = NSApp.keyWindow;
+    if (!PlaceOf(window, &place)) return nil;
+    BOOL message = NO;
+    NSDictionary *facts = MessageFacts(place, NULL, &message);
+    if (message) return ElementFor(window.windowNumber, nil, facts);
+    if (!IndexReady()) return nil;
+    NSArray<NSString *> *path = FocusedPath(place);
+    return path ? ElementFor(window.windowNumber, path, DescribeIn(place, path, YES)) : nil;
+}
+
+// MARK: Notifications
+
+// While a client observes the application, a change of the focused element, or of its value, is
+// posted. AppKit asks the application whether it supports notifications as a client starts
+// observing, and asks an element before it sends one that someone observes.
+static CFRunLoopTimerRef Watch;
+static AXBLightElement *LastFocus;
+static id LastValue;
+static BOOL FocusUnwanted;
+
+static void StopWatching(void) {
+    if (Watch) { CFRunLoopTimerInvalidate(Watch); CFRelease(Watch); Watch = NULL; }
+    LastFocus = nil; LastValue = nil; FocusUnwanted = NO;
+}
+
+static BOOL Post(id element, NSAccessibilityNotificationName name) {
+    NotificationWanted = false;
+    NSAccessibilityPostNotification(element, name);
+    return NotificationWanted;
+}
+
+static void CheckFocus(void) {
+    if (!Enabled || AXBActivationIsActive()) { StopWatching(); return; }
+    AXBLightElement *focus = AXBLightFocusedElement();
+    if (focus != LastFocus) {
+        // The field just left takes its final value before the client hears it was left.
+        [LastFocus refresh];
+        LastFocus = focus;
+        LastValue = focus.facts[@"value"];
+        if (focus) FocusUnwanted = !Post(focus, NSAccessibilityFocusedUIElementChangedNotification);
+    } else if (focus && !focus.secure && focus.facts[@"value"] != LastValue && ![focus.facts[@"value"] isEqual:LastValue]) {
+        LastValue = focus.facts[@"value"];
+        // Neither notification has an observer left: stop until a client asks again.
+        if (!Post(focus, NSAccessibilityValueChangedNotification) && FocusUnwanted) StopWatching();
+    }
+}
+
+static void StartWatching(void) {
+    if (Watch || !Enabled || AXBActivationIsActive()) return;
+    CFRunLoopRef main = CFRunLoopGetMain();
+    CFArrayRef modes = CFRunLoopCopyAllModes(main);
+    if (!modes) return;
+    LastFocus = AXBLightFocusedElement();
+    LastValue = LastFocus.facts[@"value"];
+    Watch = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 0.1, 0.1, 0, 0, ^(CFRunLoopTimerRef timer) { (void)timer; @autoreleasepool { CheckFocus(); } });
+    CFRunLoopTimerSetTolerance(Watch, 0.02);
+    // 4D's modal loops run in modes of their own.
+    for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) CFRunLoopAddTimer(main, Watch, (CFStringRef)CFArrayGetValueAtIndex(modes, i));
+    CFRelease(modes);
+}
+
+// MARK: The application's answers
+
+// For a moment after a client's read wakes the bridge, its forms are not yet described: a question
+// already on its way still gets a light answer rather than a window.
+static BOOL Answering(void) { return Enabled && (!AXBActivationIsActive() || AXBActivationJustWokenByClient(1.0)); }
+
+// AppKit's own answer where 4D draws nothing: menus, panels and other native windows. Never one of
+// 4D's windows, nor the title AppKit draws in one, which would make AppKit read its children.
+static id Native(id answer, NSWindow *window) {
+    Class forms = NSClassFromString(@"V4DNSWindow");
+    if (!answer || (forms && ([answer isKindOfClass:forms] || [window isKindOfClass:forms]))) return nil;
+    return answer;
+}
+
+static IMP Replace(Class type, SEL selector, id block) {
+    Method method = class_getInstanceMethod(type, selector);
+    if (!method) return NULL;
+    IMP original = method_getImplementation(method), replacement = imp_implementationWithBlock(block);
+    // The application's class can inherit the method: add its own, leaving AppKit's alone.
+    if (!class_addMethod(type, selector, replacement, method_getTypeEncoding(method))) method_setImplementation(method, replacement);
+    return original;
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static void Install(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class type = NSApp.class;
+        static IMP hit, focus, value, names, notifications;
+        hit = Replace(type, @selector(accessibilityHitTest:), ^id(id app, NSPoint point) {
+            id (^original)(void) = ^id { return ((id (*)(id, SEL, NSPoint))hit)(app, @selector(accessibilityHitTest:), point); };
+            if (!Answering()) return original();
+            @try {
+                id light = AXBLightElementAtPoint(point);
+                if (light) return light;
+                for (NSWindow *window in NSApp.orderedWindows)
+                    if (window.isVisible && !window.ignoresMouseEvents && NSPointInRect(point, window.frame)) return [window isKindOfClass:NSClassFromString(@"V4DNSWindow")] ? nil : Native(original(), window);
+                return Native(original(), nil);
+            } @catch (NSException *exception) { (void)exception; return nil; }
+        });
+        focus = Replace(type, @selector(accessibilityFocusedUIElement), ^id(id app) {
+            id (^original)(void) = ^id { return ((id (*)(id, SEL))focus)(app, @selector(accessibilityFocusedUIElement)); };
+            if (!Answering()) return original();
+            @try {
+                id light = AXBLightFocusedElement();
+                if (light) return light;
+                NSWindow *window = NSApp.keyWindow;
+                return [window isKindOfClass:NSClassFromString(@"V4DNSWindow")] ? nil : Native(original(), window);
+            } @catch (NSException *exception) { (void)exception; return nil; }
+        });
+        value = Replace(type, @selector(accessibilityAttributeValue:), ^id(id app, NSString *attribute) {
+            if (Enabled && [attribute isEqual:@"AXBLightAnswers"]) return AXBActivationIsActive() ? @2 : IndexReady() ? @1 : @0;
+            return ((id (*)(id, SEL, NSString *))value)(app, @selector(accessibilityAttributeValue:), attribute);
+        });
+        names = Replace(type, @selector(accessibilityAttributeNames), ^id(id app) {
+            NSArray *all = ((id (*)(id, SEL))names)(app, @selector(accessibilityAttributeNames));
+            return Enabled ? [all arrayByAddingObject:@"AXBLightAnswers"] : all;
+        });
+        notifications = Replace(type, @selector(accessibilitySupportsNotifications), ^BOOL(id app) {
+            if (Enabled && NSThread.isMainThread) AXBRunOnMain(^{ StartWatching(); });
+            return ((BOOL (*)(id, SEL))notifications)(app, @selector(accessibilitySupportsNotifications));
+        });
+    });
+}
+#pragma clang diagnostic pop
+
+static BOOL TurnedOff(void) {
+    const char *variable = getenv("AXB_LIGHT_ANSWERS");
+    id value = variable ? @(variable) : CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("LightAnswers"), CFSTR("io.github.kylekincer.4d-accessibility")));
+    return [value isKindOfClass:NSString.class] && [[value lowercaseString] isEqual:@"off"];
+}
+
+BOOL AXBLightEnabled(void) { return Enabled; }
+NSString *AXBLightDescription(void) { return Enabled ? @"light answers on" : @"light answers off"; }
+
+void AXBLightInitialize(void) {
+    if (TurnedOff() || AXBActivationIsOff() || !AXBDrawnTextAvailable()) return;
+    AXBRunOnMain(^{
+        if (Enabled || !NSApp) return;
+        Enabled = YES;
+        Closing = [NSMutableIndexSet new];
+        // Only the number: a reference to a window being torn down ends the process.
+        CloseObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            NSInteger number = ((NSWindow *)note.object).windowNumber;
+            if (number > 0) [Closing addIndex:(NSUInteger)number];
+        }];
+        Install();
+    });
+}
+
+void AXBLightShutdown(void) {
+    AXBRunOnMainAndWait(^{
+        Enabled = NO;
+        StopWatching();
+        if (CloseObserver) [NSNotificationCenter.defaultCenter removeObserver:CloseObserver];
+        CloseObserver = nil;
+        Elements = nil; ElementOrder = nil; Matches = nil; Definitions = nil;
+        // Another project can open next. A load under way finishes and is replaced on the next use.
+        if (IndexState == 2) { Index.clear(); IndexKeys = nil; IndexState = 0; }
+    }, 2);
+}
+
+void AXBLightLoadIndexForTesting(void) { IndexState = 1; BuildIndex(); }

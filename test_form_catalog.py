@@ -168,7 +168,7 @@ def main():
             str(ROOT / "src/QuickReport.mm"),
             str(ROOT / "src/OrderByEditor.mm"),
             str(ROOT / "src/FormulaEditor.mm"),
-            str(ROOT / "src/Activation.mm"),
+            str(ROOT / "src/Activation.mm"), str(ROOT / "src/LightAnswers.mm"),
             "-framework", "Cocoa", "-framework", "CoreText", "-framework", "QuartzCore", "-lz",
             "-o", str(binary),
         ], check=True)

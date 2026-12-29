@@ -19,6 +19,8 @@ BOOL AXBActivationIsOff(void);
 void AXBActivationShutdown(void);
 // Thread-safe.
 BOOL AXBActivationIsActive(void);
+// Whether an accessibility client's read, not an assistive technology, woke the process this recently.
+BOOL AXBActivationJustWokenByClient(NSTimeInterval within);
 // Run on the main thread now if active, else once on activation. Blocks run in order.
 void AXBWhenActive(dispatch_block_t block);
 // An accessibility client asked for the contents of a 4D window.
