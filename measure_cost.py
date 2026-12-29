@@ -487,7 +487,8 @@ def check(args, server):
         for row in result["metrics"]:
             limit = (f"<= {row['max']}" if "max" in row else "") + (f" >= {row['min']}" if "min" in row else "")
             print(f"{name:<14} {row['metric']:<32} {str(row['median']):>10} {limit:>12}  {'ok' if row['passed'] else 'OVER BUDGET'}")
-    passed = all(r["passed"] for r in results.values()) and set(names) == set(budget["modes"])
+    # The verdict is on the modes that ran; a receipt, below, needs every one.
+    passed = all(r["passed"] for r in results.values())
     if args.receipt:
         if set(names) != set(budget["modes"]):
             raise SystemExit("A receipt needs every budget mode; drop --mode")
