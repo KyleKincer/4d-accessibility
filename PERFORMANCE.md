@@ -31,7 +31,7 @@ defaults delete io.github.kylekincer.4d-accessibility Activation   # back to aut
 
 A configuration profile can manage the same domain and key. The `AXB_ACTIVATION` environment variable overrides the setting for one 4D process, for tests and diagnosis. Restart 4D after changing the mode.
 
-`AXB Status` ends with the 4D version, whether the plugin observes 4D's drawing, the action policy, and the mode and state: for example `4D 20.8; hooks not installed; actions all; auto; dormant` or `4D 20.8; hooks installed; actions off; auto; active; accessibility client`. `AXB Active` returns 1 when the process is active.
+`AXB Status` ends with the 4D version, whether the plugin observes 4D's drawing, the action policy, and the mode and state: for example `4D 20.8; hooks not installed; actions all; light answers off; auto; dormant` or `4D 20.8; hooks installed; actions off; light answers on; auto; active; accessibility client`. `AXB Active` returns 1 when the process is active.
 
 ### Allowing actions
 
@@ -50,6 +50,44 @@ defaults delete io.github.kylekincer.4d-accessibility AllowActions   # back to a
 ```
 
 A configuration profile can manage the same domain and key, and the `AXB_ALLOW_ACTIONS` environment variable overrides the setting for one 4D process. Restart 4D after changing the setting.
+
+### Light answers while dormant
+
+macOS lets any accessibility client ask an application two simple questions: which element is at a point, and which has the keyboard focus. A dormant process answers both itself, without waking the bridge. Automation tools and agents that only need to know what was clicked or typed into can use these answers in place of the full tree. They come from the layers 4D draws, the text it drew into them, the project's form definitions and 4D's own records of the form. They run no 4D code and ask 4D Server for nothing.
+
+A client finds out through the `AXBLightAnswers` attribute of the application element, which reads no window:
+
+| Value | Meaning |
+| --- | --- |
+| absent (an error) | Not supported, turned off, or the project's forms could not be read. Do not hit-test: it can wake the bridge |
+| 0 | Supported, while the index of the project's forms loads. The first read starts it |
+| 1 | Ready |
+| 2 | The bridge is active, and answers in full instead |
+
+The value can change while 4D runs, so read it before each question.
+
+- **What an answer holds.** Role, identifier, label (`AXDescription`), help, placeholder, value and frame. Identifiers are the bridge's own: `axb/<form>/<subform>/<object>`, with automation keys for the form and the object where the definitions have them, and the subform's object name. A button nothing names still has its identifier. Forms with the same object names are told apart by where the objects are and by the column titles their lists draw. When two forms cannot be told apart, the form's segment is `form`. Then only what their definitions agree on is used. `AXEnabled` is present only where 4D's record says.
+- **Tick boxes in lists.** A point on a list's tick box answers with the checkbox in the cell, `<list>/cell/<row>/<column>/checkbox`, as the bridge does: role `AXCheckBox`, named by its column, with the value 4D drew it with (0, 1, or 2 for mixed). When that is not certain there is no value. While a client observes the application, a value change is posted for a box that is ticked or cleared by mouse or keyboard in the list with the focus, or in the list the client last asked about. It is not posted when the row's text changes with it, as after a sort or when the tick fills in another cell, or when the row has no text: another row could be there now. 4D changes the box as the mouse button goes down, and its focus stays on the list itself.
+- **Focus.** The focused element is the object 4D's own record names. Fields of the same name in two subforms are told apart by that record on 4D 20.8, and by where the caret is on other versions. When a subform has the focus but none of its fields is open, or nothing tells which field it is, there is no focused element.
+- **Lists.** A point on a drawn row answers with its cell, `<list>/cell/<row>/<column>`, and the text drawn there. The row is its place in the list where that is known; otherwise the identifier is `<list>/visible/<row>/<column>`, with its place on screen. A list with row keys of its own always answers with `visible`. AreaList Pro areas and list subforms answer as a whole.
+- **Columns.** On 4D 20.8 a cell's column comes from 4D's own record of the list, so hidden, moved and resized columns are told apart. The titles 4D drew, and the lines between them, have to agree with it. On other versions the columns come from those lines alone, and only when they match the form's definition one for one and in width. Otherwise, and in a list with locked columns, a point on a row answers with the list and names no column. So does a point on a column that code added after the form opened. Within a point of the edge between two columns, two rows, or the titles and the first row, the list itself answers too, as 4D rounds the place of a click there; where the edges are measured from the picture, within three points.
+- **Cells being edited.** While a list box cell is open for typing, it is the focused element, with its place in the list and the text in 4D's editor. Moving to another cell, and closing the cell, are focus changes. A cell's value is left out when it is not known, as for a checkbox column; an empty value means a blank cell.
+- **Passwords.** A field that draws a password's marks, or is named for a password, has the subrole `AXSecureTextField` and no value.
+- **Cut-off text.** 4D draws only the part of a long value that fits. `AXBValueComplete` is 1 when a field's value is its whole text, as while it has the focus, and 0 when only the drawn part is known.
+- **Messages.** In a standard alert, confirm or request window, the focused element is the Request field or the default button, and every control's help is the message.
+- **Notifications.** While a client observes the application, changes of the focused element and of its value are posted, checked ten times a second. Nothing is checked without an observer.
+- **Windows.** An answer is an element of the plugin's own and leads to no window. Over a title bar, an empty background or a closing window there is no answer. An element a client holds keeps its last facts after its window closes.
+
+Reading a window's children still wakes the bridge, unless AppKit itself reads them to place a pop-up menu, and VoiceOver and Switch Control still start it, as before. For a second after a client wakes it, the two questions still get light answers. The full bridge's answers can include windows, so a client that must not receive one reads the attribute first.
+
+The `LightAnswers` setting turns them off:
+
+```sh
+defaults write io.github.kylekincer.4d-accessibility LightAnswers -string off
+defaults delete io.github.kylekincer.4d-accessibility LightAnswers   # back on
+```
+
+The `AXB_LIGHT_ANSWERS` environment variable overrides the setting for one process. Restart 4D after changing it. They are also off while `Activation` is `off`, and wherever the plugin does not observe 4D's drawing. The enabled state, a scrolled list's row numbers and the cell being edited are read only on 4D 20.8, the version they were checked on.
 
 ### Observing 4D's drawing
 

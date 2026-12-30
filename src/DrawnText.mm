@@ -3,6 +3,7 @@
 #import "Live.h"
 #import <CoreText/CoreText.h>
 #import <objc/runtime.h>
+#include <atomic>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
@@ -26,6 +27,8 @@ static NSMutableDictionary<NSValue *, NSMutableIndexSet *> *ContextThemed;
 // Each themed text's box, by index, in pixels from the bitmap's top left.
 static NSMutableDictionary<NSValue *, NSMutableDictionary<NSNumber *, NSValue *> *> *ContextBoxes;
 static NSMapTable *ImageThemed, *LayerThemed;
+// The tick boxes drawn into each context, in pixels from the bitmap's top left.
+static NSMutableDictionary<NSValue *, NSMutableArray<NSDictionary *> *> *ContextTicks;
 // Each owner's observed layer names and observer.
 static NSMutableDictionary<NSString *, NSDictionary *> *Observers;
 static NSSet<NSString *> *ObservedNames;
@@ -118,6 +121,7 @@ static void ForgetContext(CGContextRef context) {
     [ContextOrigins removeObjectForKey:[NSValue valueWithPointer:context]];
     [ContextThemed removeObjectForKey:[NSValue valueWithPointer:context]];
     [ContextBoxes removeObjectForKey:[NSValue valueWithPointer:context]];
+    [ContextTicks removeObjectForKey:[NSValue valueWithPointer:context]];
 }
 
 static CGContextRef ObservedContextCreate(void *data, size_t width, size_t height, size_t bits, size_t row, CGColorSpaceRef space, uint32_t info) {
@@ -220,6 +224,47 @@ static OSStatus ObservedThemeText(CFTypeRef string, const CGRect *bounds, void *
     return OriginalThemeText(string, bounds, info, context, orientation);
 }
 
+// 4D's GUI framework draws a list box's tick boxes with AppKit's button cell, which holds the state.
+static BOOL HostCalls(const void *address) {
+    // The few places that draw buttons repeat: the last one is remembered.
+    static std::atomic<const void *> last{nullptr};
+    if (last == address) return YES;
+    static const char *host;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ host = strdup([NSBundle.mainBundle.bundlePath stringByAppendingString:@"/"].fileSystemRepresentation); });
+    Dl_info image = {};
+    if (!dladdr(address, &image) || !image.dli_fname || strncmp(image.dli_fname, host, strlen(host))) return NO;
+    last = address;
+    return YES;
+}
+
+static void RecordTick(NSButtonCell *cell, NSRect frame, CGContextRef context) {
+    // A bordered cell is a push button.
+    if (!context || cell.bordered || cell.class != NSButtonCell.class) return;
+    CGPoint corner = TopLeftPixel(context, frame.origin), opposite = TopLeftPixel(context, CGPointMake(NSMaxX(frame), NSMaxY(frame)));
+    NSRect box = NSRectFromCGRect(CGRectStandardize(CGRectMake(corner.x, corner.y, opposite.x - corner.x, opposite.y - corner.y)));
+    NSInteger state = cell.state;
+    NSDictionary *tick = @{@"area": [NSValue valueWithRect:box], @"state": state == NSControlStateValueMixed ? @2 : state == NSControlStateValueOn ? @1 : @0, @"enabled": @(cell.enabled)};
+    AXBTableGuard guard;
+    NSValue *key = [NSValue valueWithPointer:context];
+    if (!ContextTicks) ContextTicks = [NSMutableDictionary new];
+    if (!ContextTicks[key]) {
+        if (ContextTicks.count >= ContextLimit) [ContextTicks removeAllObjects];
+        ContextTicks[key] = [NSMutableArray new];
+    }
+    if (ContextTicks[key].count < ContextTextLimit) [ContextTicks[key] addObject:tick];
+}
+
+static void ObserveTicks(void) {
+    Method method = class_getInstanceMethod(NSButtonCell.class, @selector(drawWithFrame:inView:));
+    if (!method) return;
+    IMP original = method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^(NSButtonCell *cell, NSRect frame, NSView *view) {
+        if (HostCalls(__builtin_return_address(0))) RecordTick(cell, frame, NSGraphicsContext.currentContext.CGContext);
+        ((void (*)(id, SEL, NSRect, NSView *))original)(cell, @selector(drawWithFrame:inView:), frame, view);
+    }));
+}
+
 static CGImageRef ObservedImageCreate(CGContextRef context) {
     CGImageRef image = OriginalImageCreate(context);
     if (context) {
@@ -228,19 +273,25 @@ static CGImageRef ObservedImageCreate(CGContextRef context) {
         NSArray *texts = ContextText[key], *origins = ContextOrigins[key];
         NSIndexSet *themed = ContextThemed[key];
         NSDictionary *boxes = ContextBoxes[key];
+        NSArray *ticks = [ContextTicks[key] copy];
         [ContextText removeObjectForKey:key];
         [ContextOrigins removeObjectForKey:key];
         [ContextThemed removeObjectForKey:key];
         [ContextBoxes removeObjectForKey:key];
+        [ContextTicks removeObjectForKey:key];
         if (image && texts.count) {
             [ImageText setObject:texts forKey:(__bridge id)image];
             if (themed.count) [ImageThemed setObject:[themed copy] forKey:(__bridge id)image];
             if (origins.count == texts.count)
-                [ImageOrigins setObject:@{@"origins": origins, @"height": @(CGImageGetHeight(image)), @"boxes": [boxes copy] ?: @{}} forKey:(__bridge id)image];
+                [ImageOrigins setObject:@{@"origins": origins, @"height": @(CGImageGetHeight(image)), @"boxes": [boxes copy] ?: @{}, @"ticks": ticks ?: @[]} forKey:(__bridge id)image];
         }
     }
     return image;
 }
+
+// Marks a layer whose newest image holds no text while the table keeps its last: 4D drew it empty.
+// Kept on the layer itself, which needs no reference to it.
+static char DrawnBlankKey;
 
 // Record the text of a layer's new contents. Contents without drawn text clear the
 // layer's previous text, so an emptied field does not keep its old value.
@@ -254,6 +305,8 @@ static void RecordContents(CALayer *layer, id contents) {
         AXBTableGuard guard;
         names = ObservedNames;
         NSArray *texts = contents ? [ImageText objectForKey:contents] : nil;
+        if (texts) objc_setAssociatedObject(layer, &DrawnBlankKey, nil, OBJC_ASSOCIATION_RETAIN);
+        else if (name && contents && [LayerText objectForKey:layer]) objc_setAssociatedObject(layer, &DrawnBlankKey, @YES, OBJC_ASSOCIATION_RETAIN);
         if (texts) {
             [LayerText setObject:texts forKey:layer];
             NSDictionary *origins = [ImageOrigins objectForKey:contents];
@@ -480,6 +533,7 @@ BOOL AXBDrawnTextInitialize(void) {
             // Hiding, showing or moving a form object's layer changes what its form shows too,
             // though 4D draws nothing new: code can hide or move an object without redrawing it.
             ObserveLayerGeometry();
+            ObserveTicks();
             Available = YES;
             AXBHooksNoteInstalled();
         }
@@ -521,6 +575,7 @@ static NSArray<NSValue *> *OriginsOf(CALayer *layer, BOOL themed) {
     return origins;
 }
 
+BOOL AXBDrawnBlank(CALayer *layer) { return layer && objc_getAssociatedObject(layer, &DrawnBlankKey) != nil; }
 NSArray<NSString *> *AXBDrawnTextForLayer(CALayer *layer) { return TextsOf(layer, NO); }
 NSArray<NSValue *> *AXBDrawnTextOriginsForLayer(CALayer *layer) { return OriginsOf(layer, NO); }
 NSArray<NSString *> *AXBDrawnTextWithThemedForLayer(CALayer *layer) { return TextsOf(layer, YES); }
@@ -540,6 +595,37 @@ NSDictionary<NSNumber *, NSValue *> *AXBDrawnTextThemedBoxesForLayer(CALayer *la
         boxes[index] = [NSValue valueWithRect:NSMakeRect(NSMinX(box) / scale, NSMinY(box) / scale, NSWidth(box) / scale, NSHeight(box) / scale)];
     }];
     return boxes;
+}
+
+NSArray<NSDictionary *> *AXBDrawnTicksForLayer(CALayer *layer) {
+    if (!layer) return nil;
+    NSDictionary *recorded;
+    { AXBTableGuard guard; recorded = [LayerOrigins objectForKey:layer]; }
+    CGFloat height = layer.bounds.size.height, pixels = [recorded[@"height"] doubleValue];
+    NSArray<NSDictionary *> *ticks = recorded[@"ticks"];
+    if (!ticks.count || height <= 0 || pixels <= 0 || AXBDrawnBlank(layer)) return nil;
+    CGFloat scale = pixels / height;
+    // Converted once for each drawing.
+    static char converted;
+    NSDictionary *kept = objc_getAssociatedObject(layer, &converted);
+    if (kept[@"of"] == ticks && [kept[@"scale"] doubleValue] == scale) return kept[@"ticks"];
+    NSMutableArray *scaled = [NSMutableArray new];
+    for (NSDictionary *tick in ticks) {
+        NSRect box = [tick[@"area"] rectValue];
+        NSMutableDictionary *item = [tick mutableCopy];
+        item[@"area"] = [NSValue valueWithRect:NSMakeRect(NSMinX(box) / scale, NSMinY(box) / scale, NSWidth(box) / scale, NSHeight(box) / scale)];
+        [scaled addObject:item];
+    }
+    objc_setAssociatedObject(layer, &converted, @{@"of": ticks, @"scale": @(scale), @"ticks": scaled}, OBJC_ASSOCIATION_RETAIN);
+    return scaled;
+}
+
+void AXBDrawnTicksRecordForTesting(CALayer *layer, NSArray<NSDictionary *> *ticks) {
+    AXBTableGuard guard;
+    NSMutableDictionary *recorded = [[LayerOrigins objectForKey:layer] mutableCopy];
+    if (!recorded) return;
+    recorded[@"ticks"] = [ticks copy];
+    [LayerOrigins setObject:recorded forKey:layer];
 }
 
 void AXBDrawnTextSetObserver(NSString *owner, NSSet<NSString *> *names, void (^observer)(CALayer *layer)) {

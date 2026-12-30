@@ -141,6 +141,20 @@ static NSArray<NSDictionary *> *ErrorEntries(CALayer *form) {
     return entries;
 }
 
+NSArray<NSDictionary *> *AXBMessagesDescribe(CALayer *form, NSString **prefix, NSString **text) {
+    NSArray<NSDictionary *> *entries = form ? MessageEntries(form) : nil;
+    *prefix = @"axb/message/";
+    if (!entries && form && (entries = ErrorEntries(form))) *prefix = @"axb/error/";
+    NSMutableArray *parts = [NSMutableArray new];
+    for (NSDictionary *entry in entries) {
+        if (![entry[@"role"] isEqual:NSAccessibilityStaticTextRole]) continue;
+        NSString *part = entry[@"text"] ?: DrawnText(entry[@"layer"], @" ", NO);
+        if (part.length) [parts addObject:part];
+    }
+    *text = [parts componentsJoinedByString:@"\n"];
+    return entries;
+}
+
 static id KeyObserver, CloseObserver, UpdateObserver;
 
 BOOL AXBMessagesRefreshWindow(NSWindow *window) {

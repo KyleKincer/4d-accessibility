@@ -32,7 +32,7 @@ for arch in args.arch or [native]:
         "xcrun", "clang++", "-arch", arch, "-std=c++17", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror", *shim, "-I", str(source),
         str(root / "tests/DyingWindowTests.mm"), *(str(source / f"{name}.mm") for name in (
             "Session", "Grid", "Bridge", "GridNative", "NativeLayout", "DrawnText", "InternalForms", "InternalTable", "MessageDialogs", "ProgressWindows",
-            "QueryEditor", "QuickReport", "OrderByEditor", "FormulaEditor", "GenericForms", "FormCatalog", "Activation")),
+            "QueryEditor", "QuickReport", "OrderByEditor", "FormulaEditor", "GenericForms", "FormCatalog", "Activation", "LightAnswers", "FormRecords") if (source / f"{name}.mm").exists()),
         "-framework", "CoreText", "-framework", "QuartzCore", "-framework", "Cocoa", "-lz", "-o", str(binary)], check=True)
     print(f"Built {binary.name}")
     if not args.run:

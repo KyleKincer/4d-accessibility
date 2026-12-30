@@ -21,6 +21,8 @@ void AXBActivationShutdown(void);
 void AXBActivationForgetPending(void);
 // Thread-safe.
 BOOL AXBActivationIsActive(void);
+// Whether an accessibility client's read, not an assistive technology, woke the process this recently.
+BOOL AXBActivationJustWokenByClient(NSTimeInterval within);
 // Run on the main thread now if active, else once on activation. Blocks run in order.
 void AXBWhenActive(dispatch_block_t block);
 // An accessibility client asked for the contents of a 4D window.
@@ -52,6 +54,8 @@ BOOL AXBRunOnMainAndWait(dispatch_block_t block, NSTimeInterval timeout);
 // Call once at load with PA_Get4DVersion's value.
 void AXBHooksConfigure(unsigned int version);
 BOOL AXBHooksAllowed(void);
+// The version given above; 0 when unknown.
+unsigned int AXBHostVersion(void);
 void AXBHooksNoteInstalled(void);
 // For diagnostics: for example "4D 20.8; hooks installed" or "4D 21.0; hooks withheld".
 NSString *AXBHooksDescription(void);

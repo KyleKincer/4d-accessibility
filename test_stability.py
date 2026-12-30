@@ -35,7 +35,7 @@ for arch in args.arch or [subprocess.run(["uname", "-m"], check=True, capture_ou
         "xcrun", "clang++", "-arch", arch, "-std=c++17", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror", *defines, "-I", str(source),
         str(root / "tests/StabilityTests.mm"), *(str(source / f"{name}.mm") for name in (
             "Session", "Grid", "Bridge", "GridNative", "NativeLayout", "DrawnText", "InternalForms", "InternalTable", "MessageDialogs", "ProgressWindows",
-            "QueryEditor", "QuickReport", "OrderByEditor", "FormulaEditor", "GenericForms", "FormCatalog", "Activation")), str(host),
+            "QueryEditor", "QuickReport", "OrderByEditor", "FormulaEditor", "GenericForms", "FormCatalog", "Activation", "LightAnswers", "FormRecords") if (source / f"{name}.mm").exists()), str(host),
         "-framework", "CoreText", "-framework", "QuartzCore", "-framework", "Cocoa", "-lz", "-o", str(binary)], check=True)
     for case in args.case or CASES:
         try:

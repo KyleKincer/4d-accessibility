@@ -1,4 +1,5 @@
 #import "FormCatalog.h"
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <dlfcn.h>
@@ -555,6 +556,16 @@ static void CollectFormRecursive(NSString *formKey,
     }
 }
 
+// The key of the form a definition inherits, or nil.
+static NSString *InheritedKey(NSDictionary *form) {
+    NSString *inherited = TrimmedString(form[@"inheritedForm"]);
+    if (!inherited || [inherited containsString:@"/"] || [inherited containsString:@"\\"]) return nil;
+    id table = form[@"inheritedFormTable"];
+    NSString *name = [table isKindOfClass:NSString.class] ? TrimmedString(table) : [table isKindOfClass:NSNumber.class] && [table integerValue] > 0 ? [table stringValue] : nil;
+    if (!name.length || [name isEqualToString:@"0"]) return [@"Forms/" stringByAppendingString:inherited];
+    return [NSString stringWithFormat:@"TableForms/%@/%@", State.tableNames[name] ?: name, inherited];
+}
+
 static NSString *SerializeJSON(NSDictionary *dict) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:0 error:nil];
     if (!data) return @"{\"ok\":false,\"error\":\"serializationFailed\"}";
@@ -587,7 +598,11 @@ static NSString *ResolvePOSIXStructurePath(NSString *projectFile) {
     return path;
 }
 
+// Raised with the lock held, before the project changes: whoever reads the same number before and
+// after several reads made them all of one project.
+static std::atomic<uint64_t> Generation{1};
 static void ConfigureProject(NSString *structurePath) {
+    ++Generation;
     ClearCache();
     State = CatalogState{};
     NSString *resolved = ResolvePOSIXStructurePath(structurePath);
@@ -653,8 +668,64 @@ void AXBFormCatalogInitialize(NSString *structurePath) {
 void AXBFormCatalogShutdown(void) {
     EnsureLock();
     @synchronized(CatalogLock) {
+        ++Generation;
         ClearCache();
         State = CatalogState{};
+    }
+}
+
+uint64_t AXBFormCatalogGeneration(void) { return Generation; }
+
+NSArray<NSString *> *AXBFormCatalogKeys(void) {
+    EnsureLock();
+    NSMutableSet<NSString *> *keys = [NSMutableSet new];
+    @synchronized(CatalogLock) {
+        if (!State.initialized) return @[];
+        if (State.isArchive) {
+            for (const auto &entry : State.zipEntries) {
+                NSString *path = @(entry.first.c_str());
+                NSRange sources = [path rangeOfString:@"Sources/"];
+                if (sources.location == NSNotFound || ![path hasSuffix:@"/form.4DForm"]) continue;
+                NSString *key = [[path substringFromIndex:NSMaxRange(sources)] stringByDeletingLastPathComponent];
+                NSUInteger parts = key.pathComponents.count;
+                if (([key hasPrefix:@"Forms/"] && parts == 2) || ([key hasPrefix:@"TableForms/"] && parts == 3)) [keys addObject:key];
+            }
+        } else if (State.sourcesURL) {
+            NSFileManager *files = NSFileManager.defaultManager;
+            NSString *root = State.sourcesURL.path;
+            for (NSString *name in [files contentsOfDirectoryAtPath:[root stringByAppendingPathComponent:@"Forms"] error:nil])
+                if (![name hasPrefix:@"."]) [keys addObject:[@"Forms/" stringByAppendingString:name]];
+            NSString *tables = [root stringByAppendingPathComponent:@"TableForms"];
+            for (NSString *table in [files contentsOfDirectoryAtPath:tables error:nil])
+                for (NSString *name in [files contentsOfDirectoryAtPath:[tables stringByAppendingPathComponent:table] error:nil])
+                    if (![name hasPrefix:@"."]) [keys addObject:[NSString stringWithFormat:@"TableForms/%@/%@", table, name]];
+        }
+    }
+    return [keys.allObjects sortedArrayUsingSelector:@selector(compare:)];
+}
+
+NSDictionary *AXBFormCatalogDefinition(NSString *key) {
+    EnsureLock();
+    @synchronized(CatalogLock) {
+        if (!State.initialized || !key.length) return nil;
+        NSDictionary *form = LoadFormDefinition(key, nil);
+        NSString *inherited = form ? InheritedKey(form) : nil;
+        if (!inherited) return form;
+        RefreshAuxiliaryFiles();
+        NSMutableArray *pages = [NSMutableArray new];
+        NSMutableSet *visited = [NSMutableSet setWithObject:key];
+        NSDictionary *next = form;
+        // Parents first, so that a form's own objects win.
+        while ((inherited = InheritedKey(next)) && ![visited containsObject:inherited] && visited.count < kMaxInheritanceDepth) {
+            [visited addObject:inherited];
+            next = LoadFormDefinition(inherited, nil);
+            if (!next) break;
+            if ([next[@"pages"] isKindOfClass:NSArray.class]) [pages insertObjects:next[@"pages"] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, [next[@"pages"] count])]];
+        }
+        if ([form[@"pages"] isKindOfClass:NSArray.class]) [pages addObjectsFromArray:form[@"pages"]];
+        NSMutableDictionary *merged = [form mutableCopy];
+        merged[@"pages"] = pages;
+        return merged;
     }
 }
 

@@ -19,6 +19,20 @@ BOOL AXBGenericFormsIsSuppressed(void);
 // width and height and its columns ([{header, width, hidden}]), headerHeight and showHeaders, as
 // a form definition does; label names it, else the words of its object name.
 NSDictionary *AXBGenericListboxEntry(CALayer *layer, NSDictionary *info, NSString *key, NSString *label, NSString *objectName);
+// Parts of the description above for one object at a time, for LightAnswers: a definition's
+// objects by name; a caption that is plain text; a picture file's words; an object's own rectangle
+// in its layer; a checkbox's drawn state; a list box's drawn columns and rows, without their selection; a tab control's
+// tabs; and the object 4D's form record names as holding the keyboard focus.
+NSDictionary<NSString *, NSDictionary *> *AXBGenericFormsObjects(NSDictionary *definition);
+NSString *AXBGenericFormsPlain(id text);
+NSString *AXBGenericFormsPictureName(id path);
+NSRect AXBGenericFormsObjectArea(CALayer *layer, NSDictionary *info);
+NSNumber *AXBGenericFormsDrawnState(CALayer *layer, CGFloat inset);
+// The x of each line drawn between the titles of a list box, in its layer's points.
+NSArray<NSNumber *> *AXBGenericFormsColumnLines(CALayer *layer, NSRect object, CGFloat band);
+NSDictionary *AXBGenericFormsListbox(CALayer *layer, NSDictionary *info);
+NSArray<NSDictionary *> *AXBGenericFormsTabs(CALayer *layer, NSString *key);
+NSString *AXBGenericFormsFocusedObject(NSWindow *window, CALayer *form);
 // Inspect one window now (also used by tests). Returns YES when it publishes a form.
 BOOL AXBGenericFormsRefreshWindow(NSWindow *window);
 // Test support: index these form definitions, by form name, instead of a project's.
