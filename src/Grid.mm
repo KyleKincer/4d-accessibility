@@ -326,6 +326,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
     NSMutableArray *_recent;
     NSMutableOrderedSet *_queued;
     NSMutableSet *_asked;  // Queued keys a client asked for that the host does not know of yet.
+    NSMutableSet *_admitted;  // Queued keys the host was told of, until it takes them: asking again does not hold them back.
     BOOL _admits;
     NSUInteger _cacheBytes;
     NSUInteger _cacheSerial;
@@ -336,7 +337,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
     if ((self = [super init])) {
         _nodeID = [nodeID copy]; _active = YES;
         _pages = [NSMutableDictionary new]; _requested = [NSMutableDictionary new];
-        _recent = [NSMutableArray new]; _queued = [NSMutableOrderedSet new]; _asked = [NSMutableSet new];
+        _recent = [NSMutableArray new]; _queued = [NSMutableOrderedSet new]; _asked = [NSMutableSet new]; _admitted = [NSMutableSet new];
         [self update:descriptor];
     }
     return self;
@@ -357,7 +358,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
         if (!_active) return;
         BOOL changed = ![_descriptor[@"generation"] isEqual:descriptor[@"generation"]] || ![_descriptor[@"order"] isEqual:descriptor[@"order"]];
         if (changed) {
-            [_pages removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; _cacheBytes = 0;
+            [_pages removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; _cacheBytes = 0;
             _cacheSerial++;
         } else if (descriptor[@"values"] && ![_descriptor[@"values"] isEqual:descriptor[@"values"]]) {
             // The host read the rows again: its pages stay readable, but are due to be read again.
@@ -420,7 +421,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
             if (!_requested[key] || now - [_requested[key] doubleValue] > 3) {
                 if (_queued.count + _requested.count < RequestLimit) {
                     [_queued addObject:key];
-                    if (!NSThread.isMainThread || !OwnReads) [_asked addObject:key];
+                    if ((!NSThread.isMainThread || !OwnReads) && ![_admitted containsObject:key]) [_asked addObject:key];
                 }
             }
         }
@@ -442,6 +443,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
             _requested[key] = @(now);
         }
         _queued = kept;
+        [_admitted removeAllObjects];
         return result;
     }
 }
@@ -449,9 +451,10 @@ void AXBWithoutClientReads(void (^block)(void)) {
 - (BOOL)admitClientRequests {
     @synchronized(self) {
         _admits = YES;
-        BOOL asked = _active && _asked.count > 0;
+        // A description that failed took nothing: what it was told of is reported again.
+        [_admitted unionSet:_asked];
         [_asked removeAllObjects];
-        return asked;
+        return _active && _admitted.count > 0;
     }
 }
 - (BOOL)acceptPage:(NSDictionary *)page now:(NSTimeInterval)now {
@@ -476,7 +479,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
         _cacheBytes += bytes.length;
         [_requested removeObjectForKey:key];
         // A client's request made since the host read this page still needs a fresh read.
-        if (![_asked containsObject:key]) [_queued removeObject:key];
+        if (![_asked containsObject:key] && ![_admitted containsObject:key]) [_queued removeObject:key];
         [_recent removeObject:key]; [_recent addObject:key];
         while (_pages.count > PageLimit || _cacheBytes > CacheByteLimit) {
             id oldest = _recent.firstObject;
@@ -488,7 +491,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
 }
 - (void)invalidate {
     @synchronized(self) {
-        _active = NO; [_pages removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects];
+        _active = NO; [_pages removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects];
         _descriptor = nil; _rowIndexes = nil; _columnIndexes = nil; _outlineChildren = nil; _cacheBytes = 0;
     }
 }

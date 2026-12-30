@@ -37,7 +37,7 @@ NSDictionary *AXBGridGroupActionState(NSDictionary *descriptor, NSString *row);
 // Whether an accessibility client, not the bridge's own warming of visible cells, has asked for a
 // value the cache lacks or has held over half a second. Admits those requests: from the first call
 // on, takeRequestsAtTime: leaves a client's later request queued until the next call, so the host
-// always knows of it before describing the grid that answers it.
+// always knows of it before describing the grid that answers it. A request is reported until taken.
 - (BOOL)admitClientRequests;
 // A stale generation/order response is ignored. Invalid current data rejects.
 - (BOOL)acceptPage:(NSDictionary *)page now:(NSTimeInterval)now;
