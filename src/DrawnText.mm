@@ -1,5 +1,6 @@
 #import "DrawnText.h"
 #import "Activation.h"
+#import "Live.h"
 #import <CoreText/CoreText.h>
 #import <objc/runtime.h>
 #include <dlfcn.h>
@@ -240,6 +241,8 @@ static CGImageRef ObservedImageCreate(CGContextRef context) {
 // Record the text of a layer's new contents. Contents without drawn text clear the
 // layer's previous text, so an emptied field does not keep its old value.
 static void RecordContents(CALayer *layer, id contents) {
+    layer = AXBLive(layer);
+    if (!layer) return;
     NSString *name = layer.name;
     NSSet *names;
     BOOL changed = NO;
@@ -364,6 +367,8 @@ static uint64_t ImageHash(CGImageRef image) {
 // A named layer's new contents change its form only when they look different.
 static void NoteNewContents(CALayer *layer, id contents) {
     if (!AXBActivationIsActive()) return;
+    layer = AXBLive(layer);
+    if (!layer) return;
     if (!contents || CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) { AXBNoteObjectChange(layer.name); return; }
     // A large image, such as a list box's, is redrawn as it scrolls and is rarely unchanged:
     // hashing it on every frame would cost more than describing it again.

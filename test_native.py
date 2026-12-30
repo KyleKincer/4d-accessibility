@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--run", action="store_true")
@@ -19,6 +20,8 @@ subprocess.run([
     "-framework", "Cocoa", "-o", str(binary),
 ], check=True)
 print("Built native provider tests; an unlocked desktop is required to run them.")
+# These need no unlocked desktop, and each runs in a process of its own.
+subprocess.run([sys.executable, str(root / "test_dying_windows.py"), "--run"], check=True)
 if args.run:
     # A component archive (.4DZ is a zip) holding one deflated and one stored form definition.
     import json, os, zipfile

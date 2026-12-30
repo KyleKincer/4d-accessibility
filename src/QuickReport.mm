@@ -1,6 +1,7 @@
 #import "QuickReport.h"
 #import "InternalForms.h"
 #import "DrawnText.h"
+#import "Live.h"
 
 static const CGFloat InputInset = 16.5;
 
@@ -216,6 +217,7 @@ static void RemoveOverlay(NSWindow *window, AXBInternalFormOverlay *overlay) {
 }
 
 BOOL AXBQuickReportRefreshWindow(NSWindow *window) {
+    window = AXBLive(window);
     if (!window || !Overlays) return NO;
     AXBInternalFormOverlay *overlay = [Overlays objectForKey:window];
     NSView *view = AXBInternalFormView(window);

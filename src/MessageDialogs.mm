@@ -2,6 +2,7 @@
 #import "InternalForms.h"
 #import "DrawnText.h"
 #import "BridgePrivate.h"
+#import "Live.h"
 #import <QuartzCore/QuartzCore.h>
 
 // Object names of 4D's standard message forms on 4D 20.8. Any other object means the
@@ -143,6 +144,7 @@ static NSArray<NSDictionary *> *ErrorEntries(CALayer *form) {
 static id KeyObserver, CloseObserver, UpdateObserver;
 
 BOOL AXBMessagesRefreshWindow(NSWindow *window) {
+    window = AXBLive(window);
     if (!window || !Overlays) return NO;
     AXBInternalFormOverlay *overlay = [Overlays objectForKey:window];
     NSView *view = AXBInternalFormView(window);
@@ -189,8 +191,9 @@ BOOL AXBMessagesRefreshWindow(NSWindow *window) {
         NSString *text = [NSString stringWithFormat:@"%@ %@", message.currentText, description.currentText];
         __weak NSWindow *weakWindow = window;
         AfterDelay(1.2, ^{
-            if (weakWindow.isVisible)
-                NSAccessibilityPostNotificationWithUserInfo(weakWindow, NSAccessibilityAnnouncementRequestedNotification,
+            NSWindow *window = weakWindow;
+            if (window.isVisible)
+                NSAccessibilityPostNotificationWithUserInfo(window, NSAccessibilityAnnouncementRequestedNotification,
                     @{NSAccessibilityAnnouncementKey: text, NSAccessibilityPriorityKey: @(NSAccessibilityPriorityHigh)});
         });
     }
@@ -220,7 +223,7 @@ static void ObserveWindows(void) {
         // again once keys held as it opened are likely let go.
         AXBInternalFormOverlay *overlay = [Overlays objectForKey:note.object];
         if ([overlay.identifierPrefix isEqual:@"axb/error/"]) {
-            __weak NSWindow *weakWindow = note.object;
+            __weak NSWindow *weakWindow = AXBLive(note.object);
             dispatch_block_t sync = ^{
                 NSWindow *window = weakWindow;
                 if (!window.isKeyWindow) return;

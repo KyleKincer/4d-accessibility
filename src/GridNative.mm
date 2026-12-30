@@ -427,8 +427,8 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     NSDictionary *focus = self.cell.holdsFocus ? self.table.grid.descriptor[@"focused"] : nil;
     return focus[@"value"] ?: self.cell.accessibilityValue;
 }
-- (id)accessibilityWindow { return self.table.owner.window; }
-- (id)accessibilityTopLevelUIElement { return self.table.owner.window; }
+- (id)accessibilityWindow { return self.table.owner.liveWindow; }
+- (id)accessibilityTopLevelUIElement { return self.table.owner.liveWindow; }
 - (NSRect)accessibilityFrame { return self.cell.accessibilityFrame; }
 - (BOOL)isAccessibilityFocused { return self.cell.isAccessibilityFocused; }
 - (void)setAccessibilityFocused:(BOOL)value { if ([self.table synchronizeForAction] && self.isAccessibilityElement) [self.cell setAccessibilityFocused:value]; }

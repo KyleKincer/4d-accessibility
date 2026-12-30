@@ -2,6 +2,7 @@
 #import "Activation.h"
 #import "InternalForms.h"
 #import "DrawnText.h"
+#import "Live.h"
 #import <QuartzCore/QuartzCore.h>
 #include <initializer_list>
 
@@ -214,12 +215,14 @@ static void CollectProgresses(CALayer *context, NSMutableArray<CALayer *> *found
             changed = YES;
         }
     if (![order isEqual:self.order]) { self.order = order; changed = YES; }
-    if (changed) NSAccessibilityPostNotification(view.window, NSAccessibilityLayoutChangedNotification);
+    NSWindow *window = changed ? AXBLive(view.window) : nil;
+    if (window) NSAccessibilityPostNotification(window, NSAccessibilityLayoutChangedNotification);
     return self.order.count > 0;
 }
 @end
 
 BOOL AXBProgressRefreshWindow(NSWindow *window) {
+    window = AXBLive(window);
     if (!window || !Overlays) return NO;
     AXBProgressView *overlay = [Overlays objectForKey:window];
     NSView *view = AXBInternalFormView(window);

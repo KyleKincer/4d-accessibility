@@ -16,6 +16,7 @@
 #import "Activation.h"
 #import "InternalForms.h"
 #import "DrawnText.h"
+#import "Live.h"
 #import <objc/runtime.h>
 
 static NSMutableDictionary<NSString *, AXBSession *> *sessions;
@@ -261,9 +262,9 @@ static BOOL AXBParked(NSDictionary *data, AXBWindowView *view) {
     for (AXBNode *node in self.owner.nodes) if (node.isAccessibilityElement && [node.data[@"parent"] isEqual:identifier]) [children addObject:node];
     return ExposedAll(children);
 }
-- (id)accessibilityTopLevelUIElement { return self.owner.window; }
+- (id)accessibilityTopLevelUIElement { return self.owner.liveWindow; }
 - (NSArray *)accessibilityChildrenInNavigationOrder { return NavigationChildren(self.accessibilityChildren); }
-- (id)accessibilityWindow { return self.owner.window; }
+- (id)accessibilityWindow { return self.owner.liveWindow; }
 - (NSArray *)accessibilityTabs { return [self.data[@"role"] isEqual:@"tabgroup"] ? self.accessibilityChildren : nil; }
 - (NSArray *)accessibilitySelectedChildren {
     if (![self.data[@"role"] isEqual:@"tabgroup"]) return nil;
@@ -853,9 +854,13 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
 - (NSString *)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString *)accessibilityIdentifier { return self.identifier; }
 - (NSString *)accessibilityLabel { return self.owner.session.snapshot[@"label"]; }
-- (id)accessibilityParent { return self.owner.superview ? NSAccessibilityUnignoredAncestor(self.owner.superview) : nil; }
-- (id)accessibilityWindow { return self.owner.window; }
-- (id)accessibilityTopLevelUIElement { return self.owner.window; }
+- (id)accessibilityParent {
+    // The nearest ancestor that is not ignored is often the window itself.
+    NSView *parent = AXBLive(self.owner.superview);
+    return parent ? AXBLive((id)NSAccessibilityUnignoredAncestor(parent)) : nil;
+}
+- (id)accessibilityWindow { return self.owner.liveWindow; }
+- (id)accessibilityTopLevelUIElement { return self.owner.liveWindow; }
 - (NSRect)accessibilityFrame { return self.owner && !self.owner.rootContainer ? self.owner.accessibilityFrame : NSZeroRect; }
 - (id)accessibilityFocusedUIElement { return [self.owner accessibilityFocusedUIElement]; }
 - (NSString *)accessibilityHelp {
@@ -872,10 +877,12 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
 
 @implementation AXBWindowView
 - (NSView *)rootContainer { return self.nativeRoot.container; }
+- (NSWindow *)liveWindow { return AXBLive(self.window); }
 - (void)refreshNativeRoot {
-    if (!self.live || !self.session.snapshot || !self.window) return;
+    NSWindow *window = self.liveWindow;
+    if (!self.live || !self.session.snapshot || !window) return;
     NSView *previous = self.rootContainer;
-    NSView *container = NativeWebContainer(self.superview);
+    NSView *container = AXBLive(NativeWebContainer(self.superview));
     if (container && !self.nativeRoot) self.nativeRoot = [AXBNativeRoot new];
     if ([self.nativeRoot attachTo:container] &&
         [self.nativeRoot validateChildren:[@[self.element] arrayByAddingObjectsFromArray:TopLevelNodes(self)]]) {
@@ -883,9 +890,9 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
         // Keep the empty receipt group after all controls, while retaining the
         // complete child set required by AppKit's navigation-order contract.
         [children removeObjectIdenticalTo:self.element];
-        [self.nativeRoot writeOrder:[MixedNavigationChildren(children, self.window) arrayByAddingObject:self.element]];
+        [self.nativeRoot writeOrder:[MixedNavigationChildren(children, window) arrayByAddingObject:self.element]];
     }
-    if (previous != self.rootContainer) NSAccessibilityPostNotification(self.window, NSAccessibilityLayoutChangedNotification);
+    if (previous != self.rootContainer) NSAccessibilityPostNotification(window, NSAccessibilityLayoutChangedNotification);
 }
 - (void)expectCheckboxFrom:(id<NSAccessibility>)element previousValue:(NSNumber *)value {
     NSString *action = self.session.activity[@"id"];
@@ -995,7 +1002,7 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
     if (([focused isKindOfClass:AXBNode.class] && ((AXBNode *)focused).owner == self) || AXBGridElementBelongsToView(focused, self) || (self.menuFocus && focused == self.menuFocus)) {
         // The user may have moved into a different native editor while the
         // application AX focus override still points at our previous node.
-        NSWindow *window = NSApp.keyWindow;
+        NSWindow *window = AXBLive(NSApp.keyWindow);
         id native = [window accessibilityFocusedUIElement];
         if ([native isKindOfClass:AXBNode.class] || AXBGridElementBelongsToView(native, self) || native == self || native == self.element || native == self.rootContainer || native == self.menuFocus) native = nil;
         if (!native && self.nativeFocus && self.nativeFocus != self.rootContainer &&
@@ -1041,7 +1048,8 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
         for (AXBNode *node in self.nodes) if ([node.data[@"combo"] boolValue] && [node.data[@"focused"] boolValue] && node.isAccessibilityElement) {
             NSRect field = node.accessibilityFrame;
             NSUInteger matches = 0;
-            for (NSWindow *popup in NSApp.windows) {
+            for (NSWindow *candidate in NSApp.windows) {
+                NSWindow *popup = AXBLive(candidate);
                 if (!popup.isVisible || !popup.contentView || popup == self.window || popup.canBecomeKeyWindow || popup.level <= self.window.level) continue;
                 NSRect frame = popup.frame;
                 if (fabs(NSMinX(frame) - NSMinX(field)) > 2 || fabs(NSWidth(frame) - NSWidth(field)) > 2 ||
@@ -1057,7 +1065,7 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
             else if (matches) { owner = nil; list = nil; break; }
         }
     }
-    if (!owner) list = nil;
+    list = owner ? AXBLive(list) : nil;
     AXBNode *previous = self.comboOwner;
     NSScrollView *previousScroll = self.comboList.enclosingScrollView;
     NSWindow *previousWindow = self.comboList.window;
@@ -1087,7 +1095,8 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
         }
         if (previous) NSAccessibilityPostNotification(previous, NSAccessibilityValueChangedNotification);
         if (owner) NSAccessibilityPostNotification(owner, NSAccessibilityValueChangedNotification);
-        if (self.window) NSAccessibilityPostNotification(self.window, NSAccessibilityLayoutChangedNotification);
+        NSWindow *window = self.liveWindow;
+        if (window) NSAccessibilityPostNotification(window, NSAccessibilityLayoutChangedNotification);
     }
 }
 // The layer 4D draws an object into, by object name, in the form or one of its subforms.
@@ -1109,7 +1118,7 @@ static CALayer *ObjectLayer(CALayer *context, NSString *name) {
     for (AXBNode *node in self.nodes) if (IsDrawnTable(node) && node.isAccessibilityElement) [drawn addObject:node]; else node.drawn = nil;
     NSString *observer = [@"bridge/" stringByAppendingString:self.session.identifier ?: @""];
     AXBInternalFormOverlay *overlay = self.drawnOverlay;
-    NSView *form = drawn.count ? AXBIntegratedFormView(self.window) : nil;
+    NSView *form = drawn.count ? AXBIntegratedFormView(self.liveWindow) : nil;
     CALayer *context = form ? AXBInternalFormContext(form) : nil;
     if (!context) {
         for (AXBNode *node in drawn) node.drawn = nil;
@@ -1177,7 +1186,10 @@ static CALayer *ObjectLayer(CALayer *context, NSString *name) {
     NSDictionary *snapshot = self.session.snapshot;
     if (!self.session.active) { [self invalidate]; return; }
     if (!snapshot) return;
-    NSWindow *window = self.window;
+    // 4D releases a closing window on its own threads, so this queued refresh can find the view
+    // still in a window that is being deallocated. The close, or the next description, ends it.
+    NSWindow *window = self.liveWindow;
+    if (!window.contentView) return;
     AXBLayoutObserve(window);
     NSView *container = NativeContainer(window, snapshot, self.rootContainer);
     if (container != self.superview) { [self.nativeRoot restore]; [self removeFromSuperview]; [container addSubview:self]; }
@@ -1248,7 +1260,7 @@ static CALayer *ObjectLayer(CALayer *context, NSString *name) {
             id previous = NSApp.accessibilityApplicationFocusedUIElement;
             if (![previous isKindOfClass:AXBNode.class] && !AXBGridElementBelongsToView(previous, self) &&
                 previous != self.menuFocus && previous != self.rootContainer && previous != self.element && previous != self &&
-                [previous respondsToSelector:@selector(isAccessibilityElement)] && [previous isAccessibilityElement]) self.nativeFocus = previous;
+                [previous respondsToSelector:@selector(isAccessibilityElement)] && [previous isAccessibilityElement]) self.nativeFocus = AXBLive(previous);
             NSApp.accessibilityApplicationFocusedUIElement = focused;
             focusChanged = YES;
         }
@@ -1279,8 +1291,8 @@ static CALayer *ObjectLayer(CALayer *context, NSString *name) {
     // layout change then sends VoiceOver to an ancestor, which ignores the focus change.
     // Name the newly focused element in the layout change, and announce focus after it.
     if (structureChanged) {
-        if (focusChanged) NSAccessibilityPostNotificationWithUserInfo(self.window, NSAccessibilityLayoutChangedNotification, @{NSAccessibilityUIElementsKey: @[focused]});
-        else NSAccessibilityPostNotification(self.window, NSAccessibilityLayoutChangedNotification);
+        if (focusChanged) NSAccessibilityPostNotificationWithUserInfo(window, NSAccessibilityLayoutChangedNotification, @{NSAccessibilityUIElementsKey: @[focused]});
+        else NSAccessibilityPostNotification(window, NSAccessibilityLayoutChangedNotification);
     }
     if (focusChanged) NSAccessibilityPostNotification(focused, NSAccessibilityFocusedUIElementChangedNotification);
     NSDictionary *feedback = self.actionFeedback;
@@ -1332,7 +1344,7 @@ static CALayer *ObjectLayer(CALayer *context, NSString *name) {
                         NSString *key = disclosure ? (value.boolValue ? @"expanded" : @"collapsed") :
                             value.integerValue == 2 ? @"mixed" : value.boolValue ? @"checked" : @"unchecked";
                         NSString *state = [[NSBundle bundleForClass:AXBNode.class] localizedStringForKey:key value:key table:@"AccessibilityBridge"];
-                        NSAccessibilityPostNotificationWithUserInfo(self.window, NSAccessibilityAnnouncementRequestedNotification,
+                        NSAccessibilityPostNotificationWithUserInfo(window, NSAccessibilityAnnouncementRequestedNotification,
                             @{NSAccessibilityAnnouncementKey: [NSString stringWithFormat:@"%@: %@", [control accessibilityLabel] ?: @"", state],
                               NSAccessibilityPriorityKey: @(NSAccessibilityPriorityMedium)});
                     }
@@ -1365,7 +1377,7 @@ static CALayer *ObjectLayer(CALayer *context, NSString *name) {
                     state = [[NSBundle bundleForClass:AXBNode.class] localizedStringForKey:@"selected" value:@"selected" table:@"AccessibilityBridge"];
                 }
                 NSString *announcement = [NSString stringWithFormat:@"%@: %@", node.accessibilityLabel, state];
-                NSAccessibilityPostNotificationWithUserInfo(self.window, NSAccessibilityAnnouncementRequestedNotification,
+                NSAccessibilityPostNotificationWithUserInfo(window, NSAccessibilityAnnouncementRequestedNotification,
                     @{NSAccessibilityAnnouncementKey: announcement, NSAccessibilityPriorityKey: @(NSAccessibilityPriorityMedium)});
             }
         }
@@ -1392,7 +1404,7 @@ static CALayer *ObjectLayer(CALayer *context, NSString *name) {
         self.drawnOverlay = nil;
     }
     NSAccessibilityPostNotification(self.element, NSAccessibilityUIElementDestroyedNotification);
-    NSWindow *window = self.window;
+    NSWindow *window = self.liveWindow;
     [self removeFromSuperview];
     for (id observer in self.focusObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
     self.focusObservers = nil;
@@ -1422,7 +1434,7 @@ static void ScheduleRefresh(AXBSession *session, void *nativeWindow) {
             NSWindow *window = nil;
             // An opaque SDK handle is never dereferenced. Only identity matches
             // against AppKit's live window list can authorize attachment.
-            for (NSWindow *candidate in NSApp.windows) if ((__bridge void *)candidate == nativeWindow) { window = candidate; break; }
+            for (NSWindow *candidate in NSApp.windows) if ((__bridge void *)candidate == nativeWindow) { window = AXBLive(candidate); break; }
             NSString *error = window.contentView ? nil : @"SDK handle does not match a live native window";
             for (AXBWindowView *existing in views.allValues) if (existing.window == window) error = @"window already has another session";
             if (error) {
@@ -1751,7 +1763,7 @@ static id helpTipObserver;
 static void QuietHelpTips(void) {
     if (helpTipObserver) return;
     helpTipObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidUpdateNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        NSWindow *window = note.object;
+        NSWindow *window = AXBLive(note.object);
         if (![window isKindOfClass:NSWindow.class] || !AXBIsHelpTipWindow(window) || !window.isAccessibilityElement) return;
         // Hiding only the window would promote its text field in its place.
         NSTextField *field = (NSTextField *)window.contentView;
@@ -1789,7 +1801,8 @@ void AXBInitialize(void) {
         AXBQuickReportInitialize();
         AXBOrderByEditorInitialize();
         AXBFormulaEditorInitialize();
-        for (NSWindow *window in NSApp.windows) {
+        for (NSWindow *candidate in NSApp.windows) {
+            NSWindow *window = AXBLive(candidate);
             if (!window.isVisible) continue;
             AXBMessagesRefreshWindow(window); AXBProgressRefreshWindow(window); AXBQueryEditorRefreshWindow(window);
             AXBQuickReportRefreshWindow(window); AXBOrderByEditorRefreshWindow(window); AXBFormulaEditorRefreshWindow(window);

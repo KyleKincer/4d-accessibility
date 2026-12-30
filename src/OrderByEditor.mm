@@ -1,6 +1,7 @@
 #import "OrderByEditor.h"
 #import "InternalForms.h"
 #import "DrawnText.h"
+#import "Live.h"
 
 static NSString *Localized(NSString *key) {
     return [[NSBundle bundleForClass:AXBInternalFormOverlay.class] localizedStringForKey:key value:key table:@"AccessibilityBridge"];
@@ -120,6 +121,7 @@ static void RemoveOverlay(NSWindow *window, AXBInternalFormOverlay *overlay) {
 }
 
 BOOL AXBOrderByEditorRefreshWindow(NSWindow *window) {
+    window = AXBLive(window);
     if (!window || !Overlays) return NO;
     AXBInternalFormOverlay *overlay = [Overlays objectForKey:window];
     NSView *view = AXBInternalFormView(window);

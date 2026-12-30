@@ -1,3 +1,13 @@
+# 0.43.1, a closing window no longer makes the bridge end 4D
+
+- **The bridge no longer aborts 4D when a window closes while an accessibility client is reading another.** 4D can release a window's last reference on one of its own threads. AppKit then leaves the window waiting for the main thread to deallocate it, still reachable from its views. In every earlier version with tab support, the bridge's next refresh of any open window, or its next focus read, made a weak reference to that dying window, which macOS answers by ending the process: `Cannot form weak reference to instance ... of class NSKVONotifying_V4DNSWindow`. The crash report shows `SIGABRT` with `DrainPaints` in `AccessibilityBridge`. VoiceOver does not have to be running: any client that has read a 4D window's contents makes the bridge active.
+- The bridge now takes a reference of its own to every window, view and layer it reaches through a pointer that owns nothing, or skips the object when it is already being deallocated, before it keeps it weakly or publishes it. The dormant bridge's own window table had the same defect and has the same fix.
+- [test_window_churn_fixture.py](test_window_churn_fixture.py) opens and closes a dialog in compiled 4D 20.8 while a client reads; `--kit` runs a released kit. [test_dying_windows.py](test_dying_windows.py) reproduces each case without 4D.
+
+**Not fixed:** AppKit can reach the same abort by itself when a client reads the title bar buttons of a window that is closing. It also happens in 4D without the bridge. Those crash reports have `NSThemeWidgetRemoteView`, and no `AccessibilityBridge`, on the crashed thread.
+
+Upgrade the plugin and compiled component together. Quit and reopen 4D: a running 4D keeps the old plugin.
+
 # 0.43.0, AllowActions preference for read-only or assistive-only operation
 
 - **`AllowActions` preference (`all`, `assistive-only`, `off`).** Controls whether accessibility clients may invoke actions (`AXPress`, `AXShowMenu`, `AXIncrement`, `AXDecrement`, `AXScrollToVisible`, custom actions) or write attribute values (`AXValue`, `AXFocused`, `AXSelected`, `AXSelectedRows`, text selection), while keeping read-only accessibility tree inspection and `AXObserver` notifications enabled in every mode. Configured via `defaults write io.github.kylekincer.4d-accessibility AllowActions -string <mode>` (MDM-manageable) or overridden per process with `AXB_ALLOW_ACTIONS`.
