@@ -293,11 +293,12 @@ def system():
     return Element(create())
 
 
-def capture_window(pid, destination, *, include_shadow=True, title=None):
+def capture_window(pid, destination, *, include_shadow=True, title=None, panel=False):
     """Capture only the frontmost onscreen window belonging to the fixture PID.
 
     With a title, capture that window, so a tooltip or other small window the
-    pointer happens to raise cannot stand in for it."""
+    pointer happens to raise cannot stand in for it. With panel, capture a window
+    the size of VoiceOver's caption panel, not the overlay that draws its cursor."""
     graphics = c.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
     window_list = signature(graphics, "CGWindowListCopyWindowInfo", c.c_void_p, c.c_uint32, c.c_uint32)
     dictionary_value = signature(CF, "CFDictionaryGetValue", c.c_void_p, c.c_void_p, c.c_void_p)
@@ -313,9 +314,19 @@ def capture_window(pid, destination, *, include_shadow=True, title=None):
         finally:
             release(key)
 
+    def panel_sized(dictionary):
+        key = make_string(None, b"kCGWindowBounds", UTF8)
+        try:
+            bounds = dictionary_value(dictionary, key)
+            return bool(bounds) and property_value(bounds, "Width") >= 200 and 30 <= property_value(bounds, "Height") <= 400
+        finally:
+            release(key)
+
     try:
         for index in range(array_count(windows)):
             window = array_value(windows, index)
+            if panel and not panel_sized(window):
+                continue
             if property_value(window, "kCGWindowOwnerPID") == pid and (title is None or property_value(window, "kCGWindowName") == title):
                 number = int(property_value(window, "kCGWindowNumber"))
                 subprocess.run(["/usr/sbin/screencapture", "-x", *([] if include_shadow else ["-o"]), "-l", str(number), str(destination)], check=True, timeout=10)

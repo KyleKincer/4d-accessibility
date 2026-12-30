@@ -27,6 +27,7 @@
 // What the host last took of the changes since its last description: the significant-change and
 // whole-form counts, and whether the idle interval asks to check every object again. Guarded by the session.
 @property(atomic) uint64_t takenChanges, takenStructure;
+@property(atomic) NSTimeInterval takenAt;
 @property(atomic) BOOL verificationDue;
 // Whether the host should describe its form again now: before its first description, while an
 // action or a grid's rows wait for it, after significant changes once they pause for a quarter
@@ -38,6 +39,8 @@
 // a form shows otherwise redraws it. A true answer claims the changes so far.
 - (BOOL)claimRefreshWithSignificant:(uint64_t)significant minor:(uint64_t)minor changedAt:(NSTimeInterval)changedAt
                          settleUntil:(NSTimeInterval)settleUntil drawingObserved:(BOOL)drawingObserved now:(NSTimeInterval)now;
+// Whether a client asked any grid for values that may be outdated; admits those requests.
+- (BOOL)admitClientGridRequests;
 - (void)invalidate;
 @end
 

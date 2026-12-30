@@ -148,14 +148,36 @@ class VoiceOver:
             app.set_boolean("AXFrontmost", True)
         ax.wait_for(lambda: app.read("AXFrontmost") is True, "Fixture did not regain foreground", timeout=10)
         time.sleep(1)
-        try:
+        def caption_shown():
             self.guard_owned_voiceover()
-            ax.capture_window(self.voiceover_pid, self.output / "initial-caption.png")
-        except RuntimeError as error:
-            if str(error) != "The fixture has no onscreen window to capture":
-                raise
-            self.key("f10", command=True, fn=True, capture=False)
-            self.changed_caption = True
+            try:
+                ax.capture_window(self.voiceover_pid, self.output / "initial-caption.png", panel=True)
+                return True
+            except RuntimeError as error:
+                if str(error) != "The fixture has no onscreen window to capture":
+                    raise
+                return False
+        # A caption panel that is on appears with VoiceOver's first words, 11 seconds after it was
+        # opened on one Mac. Toggling it before then would turn it off.
+        deadline = time.monotonic() + 20
+        while not caption_shown():
+            if time.monotonic() >= deadline:
+                self.key("f10", command=True, fn=True, capture=False)
+                self.changed_caption = True
+                break
+            time.sleep(0.5)
+        # Keys pressed while VoiceOver speaks its welcome do not reach the window: wait until it
+        # describes something else.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            try:
+                caption = self.read_caption()
+            except (RuntimeError, subprocess.CalledProcessError):
+                caption = ""  # The panel is not up yet, or is being replaced.
+            if caption and "Welcome to macOS" not in caption:
+                break
+            time.sleep(0.5)
+        time.sleep(1)
 
     def key(self, name, shift=False, command=False, toggle=False, fn=False, capture=True, voiceover=True, _cleanup=False):
         guard = self.guard
@@ -228,7 +250,7 @@ class VoiceOver:
         self.guard()
         self.guard_owned_voiceover()
         image = self.output / f"step-{len(self.steps):03}.png"
-        ax.capture_window(self.voiceover_pid, image)
+        ax.capture_window(self.voiceover_pid, image, panel=True)
         return " ".join(subprocess.check_output([str(self.ocr), str(image)], text=True).split())
 
     def guard_owned_voiceover(self):
@@ -239,7 +261,7 @@ class VoiceOver:
         def hidden():
             self.guard_owned_voiceover()
             try:
-                ax.capture_window(self.voiceover_pid, self.output / "caption-restoration.png")
+                ax.capture_window(self.voiceover_pid, self.output / "caption-restoration.png", panel=True)
             except RuntimeError as error:
                 if str(error) == "The fixture has no onscreen window to capture":
                     return True

@@ -20,6 +20,12 @@ $changes:=AXB_Host("changes"; New object("session"; $context.session))
 If (Not($changes.ok=True))
  $changes:=Null
 End if
+// Lists read from the database are read again only when this says they can have changed.
+$registry:=AXB_FormRoots[String(Current form window)]
+$registry.changes:=$changes
+If ($changes#Null)
+ $registry.changes.action:=($context.pending#Null) | ($context.receipt#Null)
+End if
 // This description also serves a grid page read that asked for one.
 OB REMOVE(AXB_FormRoots[String(Current form window)]; "describeAgain")
 $tree:=AXB_FormTree($changes)

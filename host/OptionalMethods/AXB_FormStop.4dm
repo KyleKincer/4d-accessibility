@@ -1,7 +1,8 @@
 // Retire only this captured window lifetime, including after data rebinding.
 #DECLARE($context : Object)
 var $registry; $data; $reply : Object
-var $window : Integer
+var $window; $savedOK : Integer
+var $name : Text
 If ($context=Null)
  return
 End if
@@ -15,6 +16,13 @@ If (($registry=Null) || (New collection($registry.context).indexOf($context)#0))
  return
 End if
 $data:=$registry.data
+If ($registry.heldSets#Null)
+ $savedOK:=OK
+ For each ($name; $registry.heldSets)
+  CLEAR SET($name)
+ End for each
+ OK:=$savedOK
+End if
 $reply:=AXB_Host("stop"; New object("window"; $window; "session"; $context.session))
 OB REMOVE(AXB_FormRoots; String($window))
 // A child registered in this window keeps its view: a restarted root describes it again.

@@ -163,6 +163,13 @@ python3 test_selection_fixture.py --run
 
 Prepare a fresh fixture before every driver run: native edits deliberately persist. Add `--compiled` to the driver for compiled action tests, or `--compiled --voiceover` for spoken navigation, native selection and checkbox feedback. Add `--named` to preparation to exercise a named selection with a different order. The suite checks loaded, modified, unloaded and unsaved-new record states, distant values, native text/checkbox commits, sorting and hidden stale cells. [Integration and limitations](skills/4d-accessibility/references/GRIDS.md#use-a-classic-current-or-named-selection).
 
+For a list box on 4D Server's records, `test_server_list_fixture.py` starts a local 4D Server and two remote clients on port 19813 and counts what the server is asked for. It checks that sorts, highlights and edits from either client reach the tree, and that an idle list is not read again:
+
+```sh
+python3 test_server_list_fixture.py --server /path/to/4D\ Server.app --run
+python3 test_server_list_fixture.py --server /path/to/4D\ Server.app --run --compiled
+```
+
 `test_selection_pixels.py --server /path/to/4D\ Server.app --run` separately prepares bridge-free and integrated compiled forms and compares every window pixel. It requires Pillow and the desktop application at `/Applications/4D/4D.app`. It replaces the disposable selection fixture, so archive earlier reports first. Add `--named` for the named-selection baseline; neither comparison uses masks or tolerance.
 
 For native array identities, prepare with `prepare_grid_fixture.py --key-type integer` or `--key-type longint`, plus `--row-states --described`. Run `test_grid_fixture.py --run` and then `--compiled` to exercise both desktop modes. Keep the required `--server` argument when preparing.

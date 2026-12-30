@@ -158,6 +158,28 @@ Records: [0.34.1](validation/cost-0.34.1.json), [0.35.0](validation/cost-0.35.0-
 
 The earlier harness stopped reading a subtree at 5,000 elements, so 0.42.0's 137 seconds read only part of the grid; 0.42.1 reads that part in 1.9 seconds, and the whole window, every row, cell and cell text of the 2,000-row grid, in 4.9. Active, an attribute read takes 0.07 ms, AXPress on a button 2 ms, and an off-screen cell shows its value 0.2–0.5 s after it is first asked for. `measure_cost.py --check` judges each release against `performance-budget.json`; [the receipt](validation/performance-receipt.json) records the runs for the released source.
 
+### Lists on 4D Server's records
+
+A list box on the current or a named selection takes its rows from the database, so describing it can cost the server work. Up to 0.43.0 every description of its form read the list again, and the reads kept themselves going: each started a process, 4D made a hidden window for it and redrew parts of its own interface, the plugin counted that drawing as a change to the form, and the form was described again.
+
+The last read is now kept while the rows, their order, the highlight set and the list box's drawing are unchanged. An idle list of 500 records on a local 4D Server, over three minutes on a remote client, 4D 20.8 compiled, Apple Silicon, macOS 26, median of three runs:
+
+| | List reads | Requests to 4D Server |
+| --- | --- | --- |
+| Dormant, either version | 0 | 0 |
+| 0.43.0, active | 465 | 2,492 |
+| Values refreshed on the check, active | 0 | 53 |
+
+The remaining requests all belong to the check of an unchanged form every 30 seconds, which is how an edit saved by another client is found when no accessibility client asks for the value. Each check makes 8 or 9:
+
+- four compare the highlight set with the one last read: its difference, two counts, and clearing the result;
+- one fetches the rows on screen again;
+- three or four are 4D's own. It sends one whenever the client's process handles an event, even one that runs no command, and one more on most checks whose purpose is not known.
+
+The number does not grow with the list: a check compares sets on the server and fetches only the rows on screen. Five to seven checks can fall within three minutes, so the budget limits each check to nine requests and allows none between checks.
+
+Nothing between the checks asks the server for anything. A client that reads values makes more requests: each value more than half a second old is fetched again. See [classic selections](skills/4d-accessibility/references/GRIDS.md#use-a-classic-current-or-named-selection) for when a list is read again.
+
 ## Reproduce
 
 ```sh
