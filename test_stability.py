@@ -10,7 +10,7 @@ import subprocess
 import sys
 import zipfile
 
-CASES = ["draws", "layouts", "request", "settable", "archive", "exception", "names", "reopen", "redraws", "grid", "modal", "retry", "gone", "replaced", "pending", "project"]
+CASES = ["draws", "layouts", "request", "settable", "archive", "exception", "names", "reopen", "redraws", "grid", "press", "modal", "retry", "gone", "replaced", "pending", "project"]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--case", action="append", choices=CASES)
 parser.add_argument("--arch", action="append", choices=["arm64", "x86_64"], help="default: this Mac's own")

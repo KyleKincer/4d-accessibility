@@ -211,12 +211,13 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 }
 - (NSString *)accessibilityHelp { return self.value ? nil : @"Loading cell value"; }
 - (BOOL)isAccessibilityEnabled { return [super isAccessibilityEnabled] && self.row.isAccessibilityEnabled && ![self.table.grid.descriptor[@"disabled"] containsObject:self.row.key] && [self.table column:self.columnKey].isAccessibilityEnabled && (!self.value || [self.value[@"enabled"] boolValue]); }
-- (BOOL)canEdit {
+// Whether the list, row and column allow editing. The cell's own value decides the rest.
+- (BOOL)placeAllowsEditing {
     NSUInteger column = [self.table.grid indexOfColumn:self.columnKey];
     return self.isAccessibilityEnabled && column != NSNotFound && [self.table.grid.descriptor[@"actions"][@"edit"] boolValue] &&
-        AXBGridRowAllowsEditing(self.table.grid.descriptor, self.row.key) &&
-        [self.table.grid.descriptor[@"columns"][column][@"editable"] boolValue] && [self.value[@"editable"] boolValue];
+        AXBGridRowAllowsEditing(self.table.grid.descriptor, self.row.key) && [self.table.grid.descriptor[@"columns"][column][@"editable"] boolValue];
 }
+- (BOOL)canEdit { return [self placeAllowsEditing] && [self.value[@"editable"] boolValue]; }
 - (BOOL)isWidget { return [@[@"checkbox", @"popup", @"button"] containsObject:self.value[@"role"] ?: @""]; }
 - (BOOL)canFocus { return [self canEdit] && (!self.value[@"focusable"] || [self.value[@"focusable"] boolValue]); }
 - (BOOL)canDisclose { return self.isAccessibilityEnabled && [self.row canDisclose]; }
@@ -257,8 +258,11 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 - (BOOL)accessibilityPerformPress {
     if (![self.table synchronizeForAction] || !self.isAccessibilityEnabled) return NO;
     if ([self canDisclose]) return [self.row requestExpanded:!self.row.isAccessibilityDisclosed];
-    if ([self canEdit]) {
-        NSDictionary *before = self.value;
+    // A press on a cell that can be edited opens its editor; on any other it selects the row. Until
+    // the value is loaded, which of them is not known: refuse, as this has just asked for the value.
+    NSDictionary *before = [self placeAllowsEditing] ? self.value : nil;
+    if (!before && [self placeAllowsEditing]) return NO;
+    if ([before[@"editable"] boolValue]) {
         BOOL accepted = [self.table queue:[self isWidget] ? @"gridPress" : @"gridEdit" value:@{@"row": self.row.key, @"column": self.columnKey}];
         if (accepted && [self.value[@"role"] isEqual:@"popup"]) [self.table.owner expectPopupFrom:self.accessibilityChildren.firstObject];
         if (accepted && [before[@"role"] isEqual:@"checkbox"])
@@ -273,7 +277,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     if (selector == @selector(isAccessibilitySelected) && !AXBGridSelectionKnown(self.table.grid.descriptor)) return NO;
     if (selector == @selector(setAccessibilityFocused:)) return [self canFocus];
     if (selector == @selector(setAccessibilityValue:)) return ![self isWidget] && [self canEdit];
-    if (selector == @selector(accessibilityPerformPress)) return self.isAccessibilityEnabled && ([self canDisclose] || [self canEdit] || ([self.table.grid.descriptor[@"actions"][@"select"] boolValue] && AXBGridRowAllowsSelection(self.table.grid.descriptor, self.row.key)));
+    if (selector == @selector(accessibilityPerformPress)) return self.isAccessibilityEnabled && (![self placeAllowsEditing] || self.value) && ([self canDisclose] || [self canEdit] || ([self.table.grid.descriptor[@"actions"][@"select"] boolValue] && AXBGridRowAllowsSelection(self.table.grid.descriptor, self.row.key)));
     return [super isAccessibilitySelectorAllowed:selector];
 }
 - (NSRange)accessibilityRowIndexRange {

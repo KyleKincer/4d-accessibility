@@ -4,7 +4,8 @@
 The form has two list boxes no application code describes: a collection of 2,000 rows whose
 selection 4D keeps in Form.picked, and an array list box of 1,500 rows with its own selection
 array. Through external AX, as an assistive client, the test checks each exposes every row as
-a table row, reads an off-screen cell, selects rows from AX and through AXPress, reveals an
+a table row, reads an off-screen cell, selects rows from AX and by pressing a cell of a column
+that is not enterable, opens a cell of one that is, reveals an
 off-screen row, follows a sort in place, and follows rows hidden through the row control array.
 It times each step: an action that worked but took seconds is a failure too.
 
@@ -75,7 +76,7 @@ def grids_form():
                              for c in ("name", "amount")]},
         "ItemsList": {"type": "listbox", "listboxType": "array", "dataSource": "ItemsSelection", "selectionMode": "single",
                   "left": 450, "top": 10, "width": 420, "height": 300, "scrollbarVertical": "visible",
-                  "columns": [{"name": "ItemColumn", "dataSource": "Items", "width": 200, "header": {"name": "ItemsHeader", "text": "Item"}},
+                  "columns": [{"name": "ItemColumn", "dataSource": "Items", "width": 200, "enterable": False, "header": {"name": "ItemsHeader", "text": "Item"}},
                               {"name": "CountColumn", "dataSource": "Counts", "width": 190, "header": {"name": "CountsHeader", "text": "Count"}}]},
         "Sort": {"type": "button", "text": "Sort", "method": "GridSort", "events": ["onClick"], "left": 10, "top": 330, "width": 100, "height": 28},
         "Hide": {"type": "button", "text": "Hide", "method": "GridHide", "events": ["onClick"], "left": 120, "top": 330, "width": 100, "height": 28},
@@ -199,6 +200,15 @@ def main():
         button = measure_cost.find_role(window, "AXButton", title="Hide")
         _, seconds = timed(lambda: button.press(), lambda: items.count("AXRows") == ARRAY_ROWS - 10 and text(items, 0, 0) == "Item 11")
         check(seconds is not None, "rows hidden through the control array leave the grid", seconds)
+
+        # The Count column is enterable, as columns are by default: a press opens the cell's editor
+        # instead of selecting its row, and is not offered before the cell's value is loaded.
+        activate_fixture(process, project, "AXB grids")
+        cell = items.cell(1, 700)
+        _, seconds = timed(lambda: None, lambda: "AXPress" in cell.actions())
+        check(seconds is not None, "an enterable cell offers a press once its value is loaded", seconds)
+        _, seconds = timed(lambda: cell.press(), lambda: cell.read("AXFocused") is True)
+        check(seconds is not None, "AXPress on an enterable cell opens its editor", seconds)
 
         samples = []
         for _ in range(30):
