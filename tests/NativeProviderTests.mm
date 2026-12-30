@@ -2411,6 +2411,70 @@ static NSString *ProjectWithForms(NSDictionary<NSString *, NSDictionary *> *form
     return [root stringByAppendingPathComponent:@"Project/Test.4DProject"];
 }
 
+// 4D's records of a form, as far as focus needs them: its pages, the objects on each and the form
+// a subform shows.
+struct AXBTestEntry { struct AXBTestEntry **next; void *object; uint8_t kind; char reserved[23]; struct AXBTestName *name; };
+static void *TestRecord(void *form, NSArray *entries, void **shown, struct AXBTestEntry ***handles) {
+    char *pages = (char *)calloc(1, 0x200);
+    char **held = (char **)calloc(1, sizeof *held); *held = pages;
+    *(char ***)((char *)form + 0xa8) = held;
+    struct AXBTestEntry **next = NULL;
+    for (NSInteger i = (NSInteger)entries.count - 1; i >= 0; i--) {
+        struct AXBTestEntry *entry = (struct AXBTestEntry *)calloc(1, sizeof *entry);
+        NSString *text = entries[(NSUInteger)i];
+        unichar *characters = (unichar *)calloc(text.length + 1, sizeof(unichar)); [text getCharacters:characters range:NSMakeRange(0, text.length)];
+        struct AXBTestName *name = (struct AXBTestName *)calloc(1, sizeof *name); name->characters = characters; name->length = (int32_t)text.length;
+        char *object = (char *)calloc(1, 0x400);
+        entry->name = name; entry->object = object; entry->next = next; entry->kind = shown[i] ? 0x0b : 0;
+        if (shown[i]) *(void **)(object + 0x2a0) = shown[i];
+        next = (struct AXBTestEntry **)calloc(1, sizeof *next); *next = entry;
+        handles[i] = next;
+    }
+    *(struct AXBTestEntry ***)(pages + 0x90) = next;
+    return form;
+}
+
+// Two subforms show the same form, so the field with the focus is not told by its name.
+static void LightFocusTest(NSWindow *window, NSView *view) {
+    if (!window.isKeyWindow) { printf("SKIP: focus in subforms (the test window is not key)\n"); return; }
+    struct AXBTestEntry **ones[1], **twos[1], **roots[2];
+    void *none[1] = {NULL}, *one = calloc(1, 0x200), *two = calloc(1, 0x200);
+    TestRecord(one, @[@"line"], none, ones); TestRecord(two, @[@"line"], none, twos);
+    // The record the view keeps, and its form further in, at an offset its table gives.
+    char *kept = (char *)calloc(1, 0x600);
+    int64_t *table = (int64_t *)calloc(8, sizeof *table); table[1] = 0x360;
+    *(int64_t **)kept = table + 4;
+    void *shown[2] = {one, two};
+    TestRecord(kept + 0x360, @[@"part", @"partTwo"], shown, roots);
+    XMacNSView_saisierec *saisie = [[XMacNSView_saisierec alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+    saisie.record = (struct AXBTestRecord *)kept;
+    [window.contentView addSubview:saisie];
+    AXBTestTextClient *client = [[AXBTestTextClient alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+    [window.contentView addSubview:client]; [window makeFirstResponder:client];
+    unsigned int version = AXBHostVersion();
+    auto focused = [&](struct AXBTestEntry **handle) { *(struct AXBTestEntry ***)(kept + 0x260) = handle; usleep(30000); return (id)AXBLightFocusedElement(); };
+
+    AXBHooksConfigure(0x2008);
+    id first = focused(ones[0]);
+    Check([[first accessibilityIdentifier] isEqual:@"axb/customer.main/part/line"] && [[first accessibilityValue] isEqual:@"Hopper"], "of two fields with one name, 4D's record tells which has the focus");
+    id other = focused(twos[0]);
+    Check([[other accessibilityIdentifier] isEqual:@"axb/customer.main/partTwo/line"] && [[other accessibilityValue] isEqual:@""], "moving to the same field of the other subform is a change of focus, also when it is empty");
+    Check([[focused(ones[0]) accessibilityIdentifier] isEqual:@"axb/customer.main/part/line"], "and so is moving back");
+    Check(focused(roots[0]) == nil, "a subform with the focus, none of its fields open, is not given as the focused element");
+
+    // Another version of 4D: only the caret tells.
+    AXBHooksConfigure(0x2100);
+    NSRect (^line)(CGFloat) = ^NSRect(CGFloat x) { return [window convertRectToScreen:[view convertRect:NSMakeRect(x, NSHeight(view.bounds) - 200 - 5 - 18 - 3, 1, 24) toView:nil]]; };
+    client.caret = line(150 + 60);
+    Check([[focused(twos[0]) accessibilityIdentifier] isEqual:@"axb/customer.main/partTwo/line"], "without the record, a caret taller than its field tells which has the focus");
+    client.caret = line(20 + 60);
+    Check([[focused(ones[0]) accessibilityIdentifier] isEqual:@"axb/customer.main/part/line"], "in either subform");
+    client.caret = NSMakeRect(0, 0, 1, 1);
+    Check(focused(ones[0]) == nil, "and a caret in neither gives no answer, not a guess");
+    AXBHooksConfigure(version);
+    [client removeFromSuperview]; [saisie removeFromSuperview];
+}
+
 static void LightAnswersTest(void) {
     AXBActivationSetActiveForTesting(NO);
     auto object = [](NSString *type, CGFloat left, CGFloat top, CGFloat width, CGFloat height, NSDictionary *more) {
@@ -2427,9 +2491,10 @@ static void LightAnswersTest(void) {
         @"Button1": object(@"button", 20, 150, 24, 24, nil),
         @"btnEscape": object(@"button", 60, 150, 24, 24, @{@"display": @NO}),
         @"btn/Odd": object(@"button", 100, 150, 24, 24, @{@"axb": @{@"label": @"Odd one", @"automationKey": @"odd"}}),
-        @"part": object(@"subform", 20, 200, 110, 40, @{@"detailForm": @"Part", @"axb": @{@"automationKey": @"part_key"}})};
+        @"part": object(@"subform", 20, 200, 110, 40, @{@"detailForm": @"Part", @"axb": @{@"automationKey": @"part_key"}}),
+        @"partTwo": object(@"subform", 150, 200, 110, 40, @{@"detailForm": @"Part"})};
     NSDictionary *form = @{@"axb": @{@"automationKey": @"customer.main"}, @"pages": @[@{@"objects": objects}]};
-    NSDictionary *part = @{@"pages": @[@{@"objects": @{@"btnGo": object(@"button", 5, 5, 40, 24, @{@"text": @"Go"})}}]};
+    NSDictionary *part = @{@"pages": @[@{@"objects": @{@"btnGo": object(@"button", 5, 5, 40, 24, @{@"text": @"Go"}), @"line": object(@"input", 50, 5, 50, 18, nil)}}]};
     // Two forms only their names tell apart.
     NSDictionary *twin = @{@"pages": @[@{@"objects": @{@"a": object(@"button", 10, 10, 50, 20, nil), @"b": object(@"button", 70, 10, 50, 20, nil), @"c": object(@"button", 130, 10, 50, 20, nil)}}]};
     NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
@@ -2463,6 +2528,11 @@ static void LightAnswersTest(void) {
     CALayer *subform = plain(@"part", 20, 200, 110, 40, nil);
     CALayer *inner = [CALayer layer]; inner.name = @"formContext"; inner.frame = subform.bounds; [subform addSublayer:inner];
     MessageLayer(inner, @"btnGo", NSMakeRect(5, 40 - 5 - 24, 40, 24), @[@"Go"]);
+    CALayer *second = plain(@"partTwo", 150, 200, 110, 40, nil);
+    CALayer *secondInner = [CALayer layer]; secondInner.name = @"formContext"; secondInner.frame = second.bounds; [second addSublayer:secondInner];
+    MessageLayer(secondInner, @"btnGo", NSMakeRect(5, 40 - 5 - 24, 40, 24), @[@"Go"]);
+    MessageLayer(inner, @"line", NSMakeRect(40, 40 - 5 - 18 - 23, 83, 51), @[@"Hopper"]);
+    MessageLayer(secondInner, @"line", NSMakeRect(40, 40 - 5 - 18 - 23, 83, 51), nil);
     id (^at)(CGFloat, CGFloat) = ^id(CGFloat x, CGFloat top) { return AXBLightElementAtPoint([window convertPointToScreen:[view convertPoint:NSMakePoint(x, height - top) toView:nil]]); };
 
     id input = at(150, 58);
@@ -2503,6 +2573,7 @@ static void LightAnswersTest(void) {
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     Check([[input accessibilityAttributeValue:@"AXBValueComplete"] isEqual:@NO], "a value known only from its drawing is not claimed whole");
 #pragma clang diagnostic pop
+    LightFocusTest(window, view);
     [window orderOut:nil]; Pump();
     usleep(30000);
     Check([[input accessibilityIdentifier] isEqual:@"axb/customer.main/inputName"] && [[input accessibilityValue] isEqual:@"Grace"], "an element held keeps its last facts once its window is gone");

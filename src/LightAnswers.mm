@@ -597,6 +597,7 @@ static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *ob
         // AreaList Pro areas and list subforms are tables 4D or a plugin draws whole.
         BOOL table = ([type isEqual:@"subform"] && info[@"listForm"]) || [info[@"pluginAreaKind"] isEqual:@"%AreaListPro"];
         facts[@"role"] = table ? NSAccessibilityTableRole : NSAccessibilityGroupRole;
+        if (!table && [type isEqual:@"subform"]) facts[@"container"] = @YES;
         label = stored ?: help;
     }
     if (label.length) facts[@"label"] = label;
@@ -698,12 +699,17 @@ static NSArray<NSString *> *FocusedPath(AXBPlace place) {
     NSMutableArray<NSArray<NSString *> *> *found = [NSMutableArray new];
     FindNamed(place.form, name, @[], 0, found);
     if (found.count <= 1) return found.firstObject;
-    // Subforms can repeat a name: 4D's text input stands in the one with the focus.
+    // Subforms can repeat a name: 4D's record is of the very object. Where it cannot be read, 4D's
+    // text input stands in the one with the focus.
+    NSArray<NSString *> *recorded = AXBRecordFocusedPath(place.window);
+    if (recorded) return [found containsObject:recorded] ? recorded : nil;
     id client = place.window.firstResponder;
     if (![client conformsToProtocol:@protocol(NSTextInputClient)]) return nil;
     NSRange selected = [client selectedRange];
     if (selected.location == NSNotFound) return nil;
-    NSPoint caret = [client firstRectForCharacterRange:NSMakeRange(selected.location, 0) actualRange:NULL].origin;
+    // The middle of the caret: a line of text can be taller than its field.
+    NSRect line = [client firstRectForCharacterRange:NSMakeRange(selected.location, 0) actualRange:NULL];
+    NSPoint caret = NSMakePoint(NSMinX(line), NSMidY(line));
     for (NSArray *path in found)
         if (NSPointInRect(caret, NSInsetRect([DescribeIn(place, path, NO)[@"frame"] rectValue], -2, -2))) return path;
     return nil;
@@ -788,7 +794,10 @@ id AXBLightFocusedElement(void) {
     if (message) return ElementFor(window.windowNumber, nil, facts);
     if (!IndexReady()) return nil;
     NSArray<NSString *> *path = FocusedPath(place);
-    return path ? ElementFor(window.windowNumber, path, DescribeIn(place, path, YES)) : nil;
+    NSDictionary *focused = path ? DescribeIn(place, path, YES) : nil;
+    // A page subform has the focus while none of its own objects does: no field is open then.
+    if (!focused || [focused[@"container"] boolValue]) return nil;
+    return ElementFor(window.windowNumber, path, focused);
 }
 
 // MARK: Notifications
