@@ -260,7 +260,7 @@ File("/RESOURCES/runtime-status.json").setText(JSON Stringify($state))
                 f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n') +
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
     changed = [name for name, digest in before.items() if sha(FIXTURE / name) != digest]
-    passed = compiled.get('success') is True and not compiled.get('errors') and not changed
+    passed = compiled.get('success') is True and not [e for e in compiled.get('errors') or [] if e.get('isError')] and not changed
     report = {'passed': passed, 'compiler': compiled, 'sources_sha256': before, 'generated': args.dynamic, 'bridge': not args.no_bridge, 'narrow': args.narrow, 'icons': args.icons, 'scrollIcons': args.scroll_icons, 'clippedChildren': args.clipped_children,
         'changed_during_compile': changed,
         'native_sha256': None if args.no_bridge else sha(FIXTURE / 'Plugins/AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge'),

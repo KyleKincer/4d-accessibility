@@ -18,6 +18,8 @@
 #import "DrawnText.h"
 #import "Live.h"
 #import <objc/runtime.h>
+#include <atomic>
+#include <cmath>
 
 static NSMutableDictionary<NSString *, AXBSession *> *sessions;
 static NSMutableDictionary<NSString *, NSMutableDictionary *> *bindings;
@@ -89,7 +91,15 @@ BOOL AXBAttributeIsSettable(id<NSAccessibility> element, NSString *attribute) {
         if ([attribute isEqual:NSAccessibilitySelectedTextAttribute]) selector = @selector(setAccessibilitySelectedText:);
         if ([attribute isEqual:NSAccessibilitySelectedTextRangeAttribute]) selector = @selector(setAccessibilitySelectedTextRange:);
     }
-    return selector && [element isAccessibilitySelectorAllowed:selector];
+    if (!selector) return NO;
+    // For a setter its class says nothing about, NSAccessibilityElement answers whether the
+    // selector is allowed by asking whether the attribute is settable: here again, without end.
+    static thread_local const void *asking = NULL;
+    const void *outer = asking, *asked = (__bridge const void *)element;
+    if (outer == asked) return NO;
+    asking = asked;
+    @try { return [element isAccessibilitySelectorAllowed:selector]; }
+    @finally { asking = outer; }
 }
 
 NSString *AXBNativeFocus(void *nativeWindow) {
@@ -126,7 +136,9 @@ NSString *AXBNativeFocus(void *nativeWindow) {
             NSRect screen = [client firstRectForCharacterRange:NSMakeRange(selected.location, 0) actualRange:&actual];
             NSRect rect = [window.contentView convertRect:[window convertRectFromScreen:screen] fromView:nil];
             if (!window.contentView.isFlipped) rect.origin.y = NSMaxY(window.contentView.bounds) - NSMaxY(rect);
-            result[@"caret"] = @[@(rect.origin.x), @(rect.origin.y), @(rect.size.width), @(rect.size.height)];
+            // An input method can answer an infinite rectangle, which JSON cannot hold.
+            if (std::isfinite(rect.origin.x) && std::isfinite(rect.origin.y) && std::isfinite(rect.size.width) && std::isfinite(rect.size.height))
+                result[@"caret"] = @[@(rect.origin.x), @(rect.origin.y), @(rect.size.width), @(rect.size.height)];
             result[@"selection"] = @[@(selected.location), @(selected.length)];
         }
     }
@@ -948,30 +960,33 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
         [menu addItem:item];
     }
     self.choiceMenu = menu;
-    self.choiceNode = node;
     NSArray *f = node.data[@"frame"];
     NSRect frame = NSMakeRect([f[0] doubleValue], [f[1] doubleValue], [f[2] doubleValue], [f[3] doubleValue]);
     __weak AXBWindowView *weakSelf = self;
     // Answer the press first; the menu runs its own tracking loop. A popup
     // button's cell opens it over the control with the current cell highlighted.
-    dispatch_async(dispatch_get_main_queue(), ^{
+    AXBDeliverOnMain(^{
         AXBWindowView *view = weakSelf;
         if (!view || view.choiceMenu != menu) return;
         NSPopUpButtonCell *cell = [[NSPopUpButtonCell alloc] initTextCell:@"" pullsDown:NO];
         cell.autoenablesItems = NO;
         cell.menu = menu;
         [cell selectItem:selected];
-        [cell performClickWithFrame:frame inView:view];
-        if (view.choiceMenu == menu) view.choiceMenu = nil;
+        @try { [cell performClickWithFrame:frame inView:view]; }
+        @finally {
+            NSNumber *chosen = view.chosen;
+            view.chosen = nil;
+            if (view.choiceMenu == menu) {
+                view.choiceMenu = nil;
+                // No action is accepted while a menu tracks: ask now that it has closed.
+                if (chosen && node.live) (void)[node queue:@"choose" value:chosen];
+            }
+        }
     });
     return YES;
 }
 - (void)chooseFromMenu:(NSMenuItem *)item {
-    AXBNode *node = self.choiceNode;
-    NSInteger choice = item.tag;
-    if (item.menu != self.choiceMenu) return;
-    // No action is accepted while a menu tracks; ask once it has closed.
-    dispatch_async(dispatch_get_main_queue(), ^{ if (node.live) (void)[node queue:@"choose" value:@(choice)]; });
+    if (item.menu == self.choiceMenu) self.chosen = @(item.tag);
 }
 - (BOOL)choosePictureCell:(NSMenu *)menu {
     NSDictionary *request = self.pictureChoice, *activity = self.session.activity;
@@ -983,11 +998,11 @@ static NSArray *MixedNavigationChildren(NSArray *children, NSWindow *window) {
     NSInteger choice = [request[@"choice"] integerValue];
     // Releasing over a cell sets the item's tag to that cell and performs the
     // item; do the same once the menu is tracking.
-    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, AXBGuarded(^{
         item.tag = choice;
         [menu performActionForItemAtIndex:0];
         [menu cancelTracking];
-    });
+    }));
     CFRunLoopWakeUp(CFRunLoopGetMain());
     return YES;
 }
@@ -1188,7 +1203,8 @@ static CALayer *ObjectLayer(CALayer *context, NSString *name) {
     if (!snapshot) return;
     // 4D releases a closing window on its own threads, so this queued refresh can find the view
     // still in a window that is being deallocated. The close, or the next description, ends it.
-    NSWindow *window = self.liveWindow;
+    // Once 4D has replaced the window's content view, this view is in no window: move to the new one.
+    NSWindow *window = self.window ? self.liveWindow : self.attachedWindow;
     if (!window.contentView) return;
     AXBLayoutObserve(window);
     NSView *container = NativeContainer(window, snapshot, self.rootContainer);
@@ -1425,7 +1441,7 @@ static void ScheduleRefresh(AXBSession *session, void *nativeWindow) {
         if ([refreshPending containsObject:session.identifier]) return;
         [refreshPending addObject:session.identifier];
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
+    AXBRunOnMain(^{
         @synchronized(registryLock) { [refreshPending removeObject:session.identifier]; }
         if (!session.active) return;
         if (!views) views = [NSMutableDictionary new];
@@ -1436,7 +1452,7 @@ static void ScheduleRefresh(AXBSession *session, void *nativeWindow) {
             // against AppKit's live window list can authorize attachment.
             for (NSWindow *candidate in NSApp.windows) if ((__bridge void *)candidate == nativeWindow) { window = AXBLive(candidate); break; }
             NSString *error = window.contentView ? nil : @"SDK handle does not match a live native window";
-            for (AXBWindowView *existing in views.allValues) if (existing.window == window) error = @"window already has another session";
+            for (AXBWindowView *existing in views.allValues) if (existing.attachedWindow == window) error = @"window already has another session";
             if (error) {
                 // A window may close before this queued attachment runs.
                 // Retire its allocation instead of retaining a dead binding.
@@ -1450,6 +1466,7 @@ static void ScheduleRefresh(AXBSession *session, void *nativeWindow) {
             view.element.owner = view;
             view.element.identifier = AXBRootIdentifier(session.snapshot);
             view.live = YES;
+            view.attachedWindow = window;
             AXBLayoutObserve(window);
             [window.contentView addSubview:view];
             views[session.identifier] = view;
@@ -1483,6 +1500,13 @@ static void ScheduleRefresh(AXBSession *session, void *nativeWindow) {
     });
 }
 
+// 4D can release a window that never said it would close. Its session would count towards the limit
+// for good, and refuse the next window allocated at the same address.
+void AXBDetachWithoutWindow(void) {
+    if (!NSThread.isMainThread) return;
+    for (NSString *identifier in views.allKeys) if (!views[identifier].attachedWindow) AXBDetach(identifier);
+}
+
 BOOL AXBWindowHasSession(void *nativeWindow) {
     Init();
     @synchronized(registryLock) {
@@ -1514,10 +1538,13 @@ NSString *AXBOpen(NSInteger windowID, NSInteger processID, void *nativeWindow) {
     AXBSession *session;
     @synchronized(registryLock) {
         if (stopped) return JSON(@{@"ok": @NO, @"error": @"plugin stopped"});
-        if (sessions.count >= 64) return JSON(@{@"ok": @NO, @"error": @"too many active sessions"});
+        NSString *refused = sessions.count >= 64 ? @"too many active sessions" : nil;
         for (NSDictionary *binding in bindings.allValues)
-            if ([binding[@"native"] pointerValue] == nativeWindow)
-                return JSON(@{@"ok": @NO, @"error": @"window already has another session"});
+            if ([binding[@"native"] pointerValue] == nativeWindow) refused = @"window already has another session";
+        if (refused) {
+            AXBRunOnMain(^{ AXBDetachWithoutWindow(); }); // The next attempt may find room.
+            return JSON(@{@"ok": @NO, @"error": refused});
+        }
         // Only this allocator creates identities. Exchange never creates a
         // session, so forgetting a closed identity cannot make a replay valid.
         NSString *identifier = NSUUID.UUID.UUIDString;
@@ -1577,7 +1604,7 @@ NSString *AXBExchange(NSInteger windowID, NSInteger processID, void *nativeWindo
         ScheduleRefresh(session, nativeWindow);
         NSDictionary *controlInput = response[@"controlInput"];
         [response removeObjectForKey:@"controlInput"];
-        if (controlInput) dispatch_async(dispatch_get_main_queue(), ^{
+        if (controlInput) AXBDeliverOnMain(^{
             BOOL accepted = NO;
             @try {
                 AXBWindowView *view = views[session.identifier];
@@ -1652,7 +1679,7 @@ NSString *AXBExchange(NSInteger windowID, NSInteger processID, void *nativeWindo
         });
         NSDictionary *input = response[@"editorInput"];
         [response removeObjectForKey:@"editorInput"];
-        if (input) dispatch_async(dispatch_get_main_queue(), ^{
+        if (input) AXBDeliverOnMain(^{
             BOOL accepted = NO;
             @try {
                 AXBWindowView *view = views[session.identifier];
@@ -1686,7 +1713,8 @@ NSString *AXBExchange(NSInteger windowID, NSInteger processID, void *nativeWindo
                         charactersIgnoringModifiers:input[@"text"] isARepeat:NO keyCode:0];
                     // 4D reads the underlying Quartz keyboard payload. Populate it
                     // too, so its editor receives the text rather than key code 0.
-                    CGEventRef keyboard = CGEventCreateCopy(event.CGEvent);
+                    CGEventRef source = event.CGEvent, keyboard = source ? CGEventCreateCopy(source) : NULL;
+                    if (!keyboard) return;
                     UniChar characters[2];
                     [input[@"text"] getCharacters:characters range:NSMakeRange(0, 2)];
                     CGEventKeyboardSetUnicodeString(keyboard, 2, characters);
@@ -1747,7 +1775,7 @@ void AXBDetach(NSString *sessionID, NSInteger processID) {
         [sessions[sessionID] invalidate]; [sessions removeObjectForKey:sessionID]; [bindings removeObjectForKey:sessionID];
     }
     dispatch_block_t cleanup = ^{ [views[sessionID] invalidate]; [views removeObjectForKey:sessionID]; };
-    if (NSThread.isMainThread) cleanup(); else dispatch_async(dispatch_get_main_queue(), cleanup);
+    if (NSThread.isMainThread) cleanup(); else AXBRunOnMain(cleanup);
 }
 
 // 4D shows each help tip in a new borderless window: level 16, ignoring the
@@ -1773,6 +1801,9 @@ static void QuietHelpTips(void) {
     }];
 }
 
+// Counts database openings, so that cleanup left over from a closed one spares the next.
+static std::atomic<NSUInteger> opening{0};
+
 void AXBInitialize(void) {
     Init();
     // Off: no hooks or observers at all; the application runs as without the plugin.
@@ -1781,6 +1812,7 @@ void AXBInitialize(void) {
         @synchronized(registryLock) { stopped = NO; }
         return;
     }
+    ++opening;
     // Observe 4D's drawing from load, on the 4D versions it was validated on (AXBHooksAllowed).
     // 4D builds each line of text once and draws it again from its cache, so text built before
     // the observation started could never be read: a window open when an assistive technology
@@ -1823,9 +1855,20 @@ void AXBShutdown(void) {
             if (binding[@"closeObserver"]) [NSNotificationCenter.defaultCenter removeObserver:binding[@"closeObserver"]];
         [sessions removeAllObjects]; [bindings removeAllObjects];
     }
+    // Now, not in the cleanup: that can run once the next database has added its own.
+    AXBActivationForgetPending();
     // Unload must wait until every AppKit object and queued refresh has gone.
     // No monitor is held, and cleanup never calls 4D or waits for the form.
+    NSUInteger closing = opening;
     dispatch_block_t cleanup = ^{
+        if (closing != opening) {
+            // Another database opened while the main thread was busy. Only this one's views go:
+            // the hooks, observers and providers serve the open one now.
+            for (NSString *identifier in views.allKeys) if (!views[identifier].session.active) {
+                [views[identifier] invalidate]; [views removeObjectForKey:identifier];
+            }
+            return;
+        }
         for (AXBWindowView *v in views.allValues) [v invalidate];
         [views removeAllObjects]; AXBLayoutShutdown(); AXBMessagesShutdown(); AXBProgressShutdown(); AXBQueryEditorShutdown(); AXBQuickReportShutdown(); AXBOrderByEditorShutdown(); AXBFormulaEditorShutdown(); AXBGenericFormsShutdown(); AXBStopObservingChanges(); AXBActivationShutdown();
         if (helpTipObserver) [NSNotificationCenter.defaultCenter removeObserver:helpTipObserver];

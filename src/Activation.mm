@@ -27,9 +27,17 @@ static void Setup(void) {
     dispatch_once(&once, ^{ Lock = [NSObject new]; Pending = [NSMutableArray new]; });
 }
 
+dispatch_block_t AXBGuarded(dispatch_block_t block) {
+    return ^{
+        @try { block(); }
+        @catch (NSException *exception) { NSLog(@"4D Accessibility: %@: %@", exception.name, exception.reason); }
+    };
+}
+
 // Run on the main thread's next pass through any run-loop mode: 4D's own loops do not drain
 // the main queue, and an activation must not change views inside an accessibility request.
-static void Later(dispatch_block_t block) {
+static void Later(dispatch_block_t work) {
+    dispatch_block_t block = AXBGuarded(work);
     CFRunLoopRef main = CFRunLoopGetMain();
     CFArrayRef modes = CFRunLoopCopyAllModes(main);
     if (!modes) { dispatch_async(dispatch_get_main_queue(), block); return; }
@@ -40,10 +48,26 @@ static void Later(dispatch_block_t block) {
 
 void AXBRunOnMain(dispatch_block_t block) { Later(block); }
 
+void AXBDeliverOnMain(dispatch_block_t work) {
+    dispatch_block_t block = AXBGuarded(work);
+    Later(^{
+        CFRunLoopRef main = CFRunLoopGetMain();
+        CFArrayRef modes = CFRunLoopCopyAllModes(main);
+        if (!modes) { dispatch_async(dispatch_get_main_queue(), block); return; }
+        CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent(), 0, 0, 0, ^(CFRunLoopTimerRef fired) {
+            CFRunLoopTimerInvalidate(fired);
+            block();
+        });
+        for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) CFRunLoopAddTimer(main, timer, (CFStringRef)CFArrayGetValueAtIndex(modes, i));
+        CFRelease(timer);
+        CFRelease(modes);
+    });
+}
+
 BOOL AXBRunOnMainAndWait(dispatch_block_t block, NSTimeInterval timeout) {
     if (NSThread.isMainThread) { block(); return YES; }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    Later(^{ block(); dispatch_semaphore_signal(done); });
+    Later(^{ AXBGuarded(block)(); dispatch_semaphore_signal(done); });
     return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC))) == 0;
 }
 
@@ -67,7 +91,7 @@ static void Activate(NSString *reason, BOOL now) {
     }
     dispatch_block_t run = ^{
         RemoveSentinels();
-        for (dispatch_block_t block in blocks) block();
+        for (dispatch_block_t block in blocks) AXBGuarded(block)();
     };
     if (now && NSThread.isMainThread) run(); else Later(run);
 }
@@ -231,8 +255,9 @@ void AXBActivationShutdown(void) {
         }
     };
     AXBRunOnMainAndWait(cleanup, 2);
-    @synchronized(Lock) { [Pending removeAllObjects]; }
+    AXBActivationForgetPending();
 }
+void AXBActivationForgetPending(void) { Setup(); @synchronized(Lock) { [Pending removeAllObjects]; } }
 
 BOOL AXBActivationIsOff(void) { return ReadMode() == AXBActivationOff; }
 
@@ -251,7 +276,10 @@ void AXBNoteChange(AXBChange change) {
 
 static std::atomic<uint64_t> StructureChanges{0};
 static NSMutableDictionary<NSString *, NSNumber *> *ObjectChanges; // Guarded by ObjectLock.
+static uint64_t ForgottenChanges; // Names changed up to here may be missing. Guarded by ObjectLock.
 static os_unfair_lock ObjectLock = OS_UNFAIR_LOCK_INIT;
+// Generated forms can name their objects uniquely each time, for as long as 4D runs.
+static const NSUInteger ObjectChangeLimit = 4096;
 
 void AXBNoteObjectChange(NSString *name) {
     if (!Active || !name.length) { AXBNoteChange(AXBChangeSignificant); return; }
@@ -259,6 +287,7 @@ void AXBNoteObjectChange(NSString *name) {
     os_unfair_lock_lock(&ObjectLock);
     uint64_t generation = ++SignificantChanges;
     if (!ObjectChanges) ObjectChanges = [NSMutableDictionary new];
+    if (ObjectChanges.count >= ObjectChangeLimit) { [ObjectChanges removeAllObjects]; ForgottenChanges = generation - 1; }
     ObjectChanges[name] = @(generation);
     os_unfair_lock_unlock(&ObjectLock);
     ChangedAt = now;
@@ -275,13 +304,14 @@ NSArray<NSString *> *AXBObjectsChangedSince(uint64_t generation, NSUInteger limi
     NSMutableArray<NSString *> *names = [NSMutableArray new];
     os_unfair_lock_lock(&ObjectLock);
     *latest = SignificantChanges.load();
-    [ObjectChanges enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSNumber *changed, BOOL *stop) {
+    BOOL forgotten = generation < ForgottenChanges;
+    if (!forgotten) [ObjectChanges enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSNumber *changed, BOOL *stop) {
         if (changed.unsignedLongLongValue <= generation) return;
         [names addObject:name];
         if (names.count > limit) *stop = YES;
     }];
     os_unfair_lock_unlock(&ObjectLock);
-    return names.count > limit ? nil : names;
+    return forgotten || names.count > limit ? nil : names;
 }
 
 AXBChanges AXBCurrentChanges(void) { return {SignificantChanges.load(), MinorChanges.load(), ChangedAt.load(), SettleUntil.load()}; }

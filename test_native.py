@@ -22,6 +22,7 @@ subprocess.run([
 print("Built native provider tests; an unlocked desktop is required to run them.")
 # These need no unlocked desktop, and each runs in a process of its own.
 subprocess.run([sys.executable, str(root / "test_dying_windows.py"), "--run"], check=True)
+subprocess.run([sys.executable, str(root / "test_stability.py")], check=True)
 if args.run:
     # A component archive (.4DZ is a zip) holding one deflated and one stored form definition.
     import json, os, zipfile

@@ -45,7 +45,7 @@ static void AfterDelay(NSTimeInterval delay, dispatch_block_t block) {
     if (!modes) return;
     CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0, ^(CFRunLoopTimerRef fired) {
         CFRunLoopTimerInvalidate(fired);
-        block();
+        AXBGuarded(block)();
     });
     for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) CFRunLoopAddTimer(main, timer, (CFStringRef)CFArrayGetValueAtIndex(modes, i));
     CFRelease(timer);

@@ -13,6 +13,8 @@ BOOL AXBRefreshDue(NSString *sessionID);
 NSString *AXBTakeChanges(NSString *sessionID);
 // Whether a bridge session is open for this native window, before or after its view attaches.
 BOOL AXBWindowHasSession(void *nativeWindow);
+// Ends the sessions whose window is gone. Main thread.
+void AXBDetachWithoutWindow(void);
 BOOL AXBWindowIDHasSession(NSInteger windowID);
 BOOL AXBIsStopped(void);
 void AXBInitialize(void);

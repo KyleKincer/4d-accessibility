@@ -31,6 +31,8 @@ NSDictionary *AXBGridGroupActionState(NSDictionary *descriptor, NSString *row);
 - (NSArray<NSString *> *)disclosedChildrenOfRow:(NSString *)key;
 - (NSDictionary *)cachedCellForRow:(NSString *)row column:(NSString *)column;
 - (NSDictionary *)cellForRow:(NSString *)row column:(NSString *)column now:(NSTimeInterval)now;
+// Queue a visible cell's page unless it was read at or after a time.
+- (void)warmRow:(NSString *)row column:(NSString *)column since:(NSTimeInterval)time now:(NSTimeInterval)now;
 // Requests are read-only and separate from the single-flight action queue.
 - (NSArray *)takeRequestsAtTime:(NSTimeInterval)now;
 - (BOOL)hasQueuedRequests;

@@ -59,6 +59,9 @@ NSDictionary *AXBGridGroupActionState(NSDictionary *descriptor, NSString *row) {
     return @{@"parent": group[@"parent"], @"level": group[@"level"], @"kind": group[@"kind"],
         @"label": group[@"label"], @"expanded": group[@"expanded"]};
 }
+// Rows expanded from counts in one envelope, across its nodes: the most keys explicit rows could
+// have carried within the payload limit, so a few bytes of counts cannot cost more memory.
+static const NSUInteger ExpandedRowLimit = 1000000;
 // One shared array per row count, for the few counts a window's grids have at once.
 static NSMutableDictionary<NSNumber *, NSArray *> *PositionalCache;
 static NSObject *PositionalLock = [NSObject new];
@@ -69,8 +72,11 @@ static NSArray *PositionalKeys(NSUInteger count) {
         if (!keys) {
             NSMutableArray *built = [NSMutableArray arrayWithCapacity:count];
             for (NSUInteger i = 1; i <= count; i++) [built addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
-            // Few counts are live at once; a host cycling through counts keeps at most 16.
-            if (PositionalCache.count >= 16) [PositionalCache removeAllObjects];
+            // Few counts are live at once; a host cycling through counts keeps at most 16, and no
+            // more keys together than one envelope can carry.
+            NSUInteger held = count;
+            for (NSNumber *other in PositionalCache) held += other.unsignedIntegerValue;
+            if (PositionalCache.count >= 16 || held > ExpandedRowLimit) [PositionalCache removeAllObjects];
             keys = PositionalCache[@(count)] = [built copy];
         }
         return keys;
@@ -78,9 +84,6 @@ static NSArray *PositionalKeys(NSUInteger count) {
 }
 // The shared array for a count if one was built, without building one.
 static NSArray *ExistingPositionalKeys(NSUInteger count) { @synchronized(PositionalLock) { return PositionalCache[@(count)]; } }
-// Rows expanded from counts in one envelope, across its nodes: the most keys explicit rows could
-// have carried within the payload limit, so a few bytes of counts cannot cost more memory.
-static const NSUInteger ExpandedRowLimit = 1000000;
 static id ExpandNodes(id nodes, NSUInteger *budget) {
     if (![nodes isKindOfClass:NSArray.class]) return nodes;
     NSMutableArray *result = nil;
@@ -408,6 +411,16 @@ NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *des
         if (!cached) return nil;
         [_recent removeObject:key]; [_recent addObject:key];
         return cached[@"page"][@"rows"][r - [key[0] unsignedIntegerValue]][@"cells"][c - [key[1] unsignedIntegerValue]];
+    }
+}
+- (void)warmRow:(NSString *)row column:(NSString *)column since:(NSTimeInterval)time now:(NSTimeInterval)now {
+    @synchronized(self) {
+        NSUInteger r = [self indexOfRow:row], c = [self indexOfColumn:column];
+        if (r == NSNotFound || c == NSNotFound) return;
+        NSArray *key = [self pageKeyForRow:r column:c];
+        NSDictionary *cached = _pages[key];
+        if (cached && [cached[@"time"] doubleValue] >= time) { [_recent removeObject:key]; [_recent addObject:key]; }
+        else (void)[self cellForRow:row column:column now:now];
     }
 }
 - (NSArray *)takeRequestsAtTime:(NSTimeInterval)now {

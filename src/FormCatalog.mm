@@ -40,9 +40,9 @@ struct CachedEntry {
 };
 
 static NSObject *CatalogLock = nil;
-static CatalogState State;
-static std::list<std::string> LruOrder;
-static std::unordered_map<std::string, std::pair<CachedEntry, std::list<std::string>::iterator>> LruMap;
+[[clang::no_destroy]] static CatalogState State;
+[[clang::no_destroy]] static std::list<std::string> LruOrder;
+[[clang::no_destroy]] static std::unordered_map<std::string, std::pair<CachedEntry, std::list<std::string>::iterator>> LruMap;
 
 static void EnsureLock(void) {
     static dispatch_once_t once;
@@ -151,7 +151,7 @@ static NSData *ReadArchiveEntry(const std::string &path) {
 }
 
 static NSData *ReadSourceFile(NSString *relativePath, NSMutableDictionary<NSString *, NSDate *> *mtimes) {
-    if (!State.initialized) return nil;
+    if (!State.initialized || !relativePath.UTF8String) return nil;
     if (State.isArchive) {
         std::string full = std::string("Project/Sources/") + relativePath.UTF8String;
         NSData *data = ReadArchiveEntry(full);
@@ -675,7 +675,10 @@ NSString *AXBFormCatalogMetadataJSON(NSInteger tableNum, NSString *formName) {
         NSString *formKey = tableNum > 0
             ? [NSString stringWithFormat:@"TableForms/%ld/%@", (long)tableNum, formName]
             : [@"Forms/" stringByAppendingString:formName];
-        std::string cacheKey(formKey.UTF8String);
+        // A name cut inside a character, as Substring through an emoji leaves, has no UTF-8 form.
+        const char *key = formKey.UTF8String;
+        if (!key) return @"{\"ok\":true,\"found\":false}";
+        std::string cacheKey(key);
 
         auto it = LruMap.find(cacheKey);
         if (it != LruMap.end()) {

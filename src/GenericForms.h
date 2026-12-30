@@ -23,6 +23,8 @@ NSDictionary *AXBGenericListboxEntry(CALayer *layer, NSDictionary *info, NSStrin
 BOOL AXBGenericFormsRefreshWindow(NSWindow *window);
 // Test support: index these form definitions, by form name, instead of a project's.
 void AXBGenericFormsEnableForTesting(NSDictionary<NSString *, NSDictionary *> *forms);
+// Test support: the names of the open project's forms.
+NSArray<NSString *> *AXBGenericFormsNamesForTesting(void);
 // Test support: the form definitions inside a component archive, described by name.
 NSDictionary<NSString *, NSDictionary *> *AXBGenericFormsArchivedFormsForTesting(NSString *path);
 // The words of an object name, for an object no text labels: "btnRefreshOrders" is Refresh Orders,
