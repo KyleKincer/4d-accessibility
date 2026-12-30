@@ -433,7 +433,7 @@ static NSArray<NSDictionary *> *PlacedColumns(CALayer *layer, NSRect object, CGF
     if (!recorded.count || !scrolled) return nil;
     NSMutableArray<NSDictionary *> *columns = [NSMutableArray new];
     NSMutableArray<NSNumber *> *edges = [NSMutableArray new];
-    CGFloat x = NSMinX(object) + 1 - scrolled.doubleValue;
+    CGFloat x = NSMinX(object) - scrolled.doubleValue; // 4D counts a click on the frame as the first column's.
     for (NSDictionary *column in recorded) {
         NSDictionary *named = nil;
         for (NSDictionary *item in defined) if ([item[@"name"] isEqual:column[@"name"]]) named = item;
@@ -562,6 +562,13 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
         CGFloat x = [known[i][@"x"] doubleValue];
         if (point.x >= x && point.x < x + [known[i][@"width"] doubleValue]) column = i;
     }
+    // On an edge between two columns neither is named: 4D rounds the place of a click there. Lines
+    // measured in the picture are less exact than 4D's record.
+    CGFloat edgeless = recorded ? 1 : 3;
+    for (NSUInteger i = 0; !open && i < known.count; i++) {
+        CGFloat x = [known[i][@"x"] doubleValue];
+        if ((i && fabs(point.x - x) < edgeless) || fabs(point.x - x - [known[i][@"width"] doubleValue]) < edgeless) return nil;
+    }
     // 4D's record numbers the open cell's column too.
     NSString *opened = nil;
     for (NSDictionary *item in info[@"columns"]) if (openColumn && [item[@"name"] isEqual:openColumn]) opened = item[@"key"];
@@ -570,6 +577,7 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     if (!key.length) return nil;
     CGFloat x = [known[column][@"x"] doubleValue], width = [known[column][@"width"] doubleValue];
     CGFloat body = NSMaxY(object) - band;
+    if (!open && band > 0 && fabs(point.y - body) < 1) return nil;
     if (band > 0 && point.y >= body)
         return @{@"identifier": AXBIdentifierAppend(table, @[@"header", key]), @"role": NSAccessibilityButtonRole, @"label": columns[column][@"header"],
                  @"area": [NSValue valueWithRect:NSMakeRect(x, body, width, band)]};
@@ -583,20 +591,24 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     // The drawn row there, and its place on screen. Rows that draw no text leave a gap, so places
     // are counted by distance, not by the rows found.
     NSDictionary *drawn = nil;
-    for (NSDictionary *row in rows) {
-        CGFloat edge = [row[@"top"] doubleValue];
-        if (point.y < edge && point.y >= edge - pitch) drawn = row;
-    }
-    if (!drawn) return nil;
-    CGFloat edge = [drawn[@"top"] doubleValue];
+    CGFloat edge = 0;
     // 4D draws rows from the list's scrolled start. A row's text sits a little off its middle, so
-    // its estimated edge is off too, by less than half a row.
+    // its estimated edge is off too, by less than half a row: 4D's record has the exact one.
+    BOOL exact = scrolled && (scrolled.doubleValue == 0 || !single);
+    for (NSDictionary *row in rows) {
+        CGFloat top = [row[@"top"] doubleValue];
+        if (exact) top = body + scrolled.doubleValue - pitch * round((body + scrolled.doubleValue - top) / pitch);
+        if (point.y <= top && point.y > top - pitch) { drawn = row; edge = top; }
+    }
+    // On an edge between two rows neither is named.
+    CGFloat between = exact ? 1 : 3;
+    if (!drawn || edge - point.y < between || point.y - edge + pitch < between) return nil;
     NSInteger number = lround((body - edge) / pitch) + 1;
     BOOL absolute = NO;
     // Lists the definition gives row keys of their own are numbered by those, which only 4D knows.
     if (scrolled && ![info[@"rowKeys"] boolValue]) {
         if (scrolled.doubleValue == 0 || !single) {
-            double place = (scrolled.doubleValue + body - edge) / pitch;
+            double place = (scrolled.doubleValue + body - [drawn[@"top"] doubleValue]) / pitch;
             // Half way between two rows, which one it is stays uncertain.
             if (fabs(place - floor(place) - 0.5) > 0.1) { number = lround(place) + 1; absolute = YES; }
         }

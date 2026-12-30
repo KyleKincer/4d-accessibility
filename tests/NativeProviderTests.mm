@@ -2547,6 +2547,17 @@ static void LightColumnsTest(NSView *(^show)(NSWindow *), CGFloat height) {
     draw(@[@121, @181, @241], titles);
     record(@[@[@"gap", @25, @YES], @[@"holder", @90, @YES], @[@"kind", @60, @YES], @[@"bank", @60, @YES], @[@"", @0, @NO]]);
     Check([column(15) isEqual:@"gap"] && [column(60) isEqual:@"holder"] && [column(150) isEqual:@"kind"], "4D's record names every column, also where a line was not found");
+    // The columns' edges are 25 and 115 points in from the list's own, which is 5 into its layer.
+    Check([column(29) isEqual:@"gap"] && !column(30).length && [column(31) isEqual:@"holder"] && [column(119) isEqual:@"holder"] && !column(120).length && [column(121) isEqual:@"kind"],
+          "a column is named up to its edges, and on an edge neither is");
+    // What a point of the second column answers with, down from the list's titles.
+    NSString *(^place)(CGFloat) = ^NSString *(CGFloat y) {
+        NSString *found = [AXBLightElementAtPoint([window convertPointToScreen:[view convertPoint:NSMakePoint(15 + 60, height - 35 - 5 - y) toView:nil]]) accessibilityIdentifier];
+        NSArray *parts = [found componentsSeparatedByString:@"/"];
+        return [found containsString:@"/header/"] ? @"header" : [found containsString:@"/cell/"] ? parts[parts.count - 2] : @"";
+    };
+    Check([place(15) isEqual:@"header"] && !place(17).length && [place(19) isEqual:@"1"], "between the titles and the first row, neither is named");
+    Check([place(35) isEqual:@"1"] && !place(37).length && [place(39) isEqual:@"2"], "nor is either row on the edge between two");
     record(@[@[@"gap", @25, @NO], @[@"kind", @60, @YES], @[@"holder", @140, @YES], @[@"bank", @60, @YES]]);
     draw(@[@66, @206, @266], @[@[@"Kind", @10], @[@"Holder", @100], @[@"Bank", @215]]);
     Check([column(15) isEqual:@"kind"] && [column(150) isEqual:@"holder"] && [column(230) isEqual:@"bank"], "a column hidden, moved or resized since is named as it is now");
