@@ -28,6 +28,8 @@ NSString *AXBGenericFormsPlain(id text);
 NSString *AXBGenericFormsPictureName(id path);
 NSRect AXBGenericFormsObjectArea(CALayer *layer, NSDictionary *info);
 NSNumber *AXBGenericFormsDrawnState(CALayer *layer, CGFloat inset);
+// The x of each line drawn between the titles of a list box, in its layer's points.
+NSArray<NSNumber *> *AXBGenericFormsColumnLines(CALayer *layer, NSRect object, CGFloat band);
 NSDictionary *AXBGenericFormsListbox(CALayer *layer, NSDictionary *info);
 NSArray<NSDictionary *> *AXBGenericFormsTabs(CALayer *layer, NSString *key);
 NSString *AXBGenericFormsFocusedObject(NSWindow *window, CALayer *form);

@@ -427,32 +427,67 @@ static NSString *EditorText(NSWindow *window, NSString *drawn, NSString *placeho
     return [text containsString:drawn] ? text : nil;
 }
 
-// The definition's column each drawn column is: by its title, or by its width when its title
-// is not unique, in order. A column that neither settles is left out.
-static NSArray<NSString *> *ColumnKeys(NSArray<NSDictionary *> *drawn, NSArray<NSDictionary *> *defined) {
-    NSMutableArray<NSString *> *keys = [NSMutableArray new];
-    NSUInteger from = 0;
-    for (NSDictionary *column in drawn) {
-        NSString *title = [column[@"header"] stringByReplacingOccurrencesOfString:@" " withString:@""];
-        NSUInteger found = NSNotFound, count = 0;
-        for (NSUInteger i = from; i < defined.count; i++) {
-            NSString *header = [defined[i][@"header"] stringByReplacingOccurrencesOfString:@" " withString:@""];
-            if (title.length ? ![header isEqual:title] : fabs([defined[i][@"width"] doubleValue] - [column[@"width"] doubleValue]) > 3 || header.length) continue;
-            if (!count++) found = i;
-        }
-        // Of columns with the same title, the one of the drawn width.
-        if (count > 1) {
-            NSUInteger same = 0, at = NSNotFound;
-            for (NSUInteger i = from; i < defined.count; i++) {
-                NSString *header = [defined[i][@"header"] stringByReplacingOccurrencesOfString:@" " withString:@""];
-                if ([header isEqual:title ?: @""] && fabs([defined[i][@"width"] doubleValue] - [column[@"width"] doubleValue]) <= 3 && !same++) at = i;
-            }
-            found = same == 1 ? at : NSNotFound;
-        }
-        [keys addObject:found == NSNotFound ? @"" : defined[found][@"key"] ?: @""];
-        if (found != NSNotFound) from = found + 1;
+// The columns of a list box where 4D's record has them, in its layer: each visible one, with its key.
+// Nil when the titles 4D drew, or the lines between them, do not agree with it.
+static NSArray<NSDictionary *> *PlacedColumns(CALayer *layer, NSRect object, CGFloat band, NSArray<NSDictionary *> *recorded, NSNumber *scrolled, NSArray<NSDictionary *> *defined) {
+    if (!recorded.count || !scrolled) return nil;
+    NSMutableArray<NSDictionary *> *columns = [NSMutableArray new];
+    NSMutableArray<NSNumber *> *edges = [NSMutableArray new];
+    CGFloat x = NSMinX(object) + 1 - scrolled.doubleValue;
+    for (NSDictionary *column in recorded) {
+        NSDictionary *named = nil;
+        for (NSDictionary *item in defined) if ([item[@"name"] isEqual:column[@"name"]]) named = item;
+        CGFloat width = [column[@"width"] doubleValue];
+        [columns addObject:@{@"key": named[@"key"] ?: @"", @"tick": named[@"tick"] ?: @NO, @"textless": named[@"textless"] ?: @YES, @"x": @(x), @"width": @(width), @"header": named[@"header"] ?: @""}];
+        x += width;
+        [edges addObject:@(x)];
     }
-    return keys;
+    // What 4D drew has to agree. Each title stands in one column, and is not the title of another.
+    NSArray<NSString *> *texts = AXBDrawnTextWithThemedForLayer(layer);
+    NSDictionary<NSNumber *, NSValue *> *boxes = AXBDrawnTextThemedBoxesForLayer(layer);
+    NSString *(^plain)(NSString *) = ^(NSString *text) { return [text stringByReplacingOccurrencesOfString:@" " withString:@""]; };
+    for (NSNumber *index in boxes) {
+        NSRect box = boxes[index].rectValue;
+        NSDictionary *holder = nil;
+        for (NSDictionary *column in columns) {
+            CGFloat start = [column[@"x"] doubleValue];
+            if (NSMidX(box) >= start && NSMidX(box) < start + [column[@"width"] doubleValue]) holder = column;
+        }
+        if (!holder || index.unsignedIntegerValue >= texts.count) return nil;
+        CGFloat start = [holder[@"x"] doubleValue];
+        if (NSMinX(box) < start - 3 || NSMaxX(box) > start + [holder[@"width"] doubleValue] + 3) return nil;
+        NSString *title = plain(texts[index.unsignedIntegerValue]);
+        if ([title isEqual:plain(holder[@"header"])]) continue;
+        for (NSDictionary *column in defined) if ([title isEqual:plain(column[@"header"])]) return nil;
+    }
+    // Each line is at the edge of one, unless it is a stroke of a title's letters.
+    for (NSNumber *line in band > 0 ? AXBGenericFormsColumnLines(layer, object, band) : @[]) {
+        BOOL edge = line.doubleValue > x - 2 || line.doubleValue > NSMaxX(object) - 20;
+        for (NSNumber *at in edges) edge |= fabs(at.doubleValue - line.doubleValue) <= 3;
+        for (NSValue *box in boxes.allValues) edge |= line.doubleValue > NSMinX(box.rectValue) && line.doubleValue < NSMaxX(box.rectValue);
+        if (!edge) return nil;
+    }
+    return columns;
+}
+
+// Without 4D's record: the drawn columns, only where they are the definition's, one for one from the
+// first, each as wide. Code or the user can have hidden, moved or resized any of them.
+static NSArray<NSDictionary *> *DefinedColumns(NSArray<NSDictionary *> *drawn, NSArray<NSDictionary *> *defined, CGFloat end) {
+    // Beside the last column 4D can draw an empty strip, which no definition has.
+    BOOL strip = defined.count && drawn.count == defined.count + 1;
+    if (strip) drawn = [drawn subarrayWithRange:NSMakeRange(0, defined.count)];
+    if (!drawn.count || drawn.count > defined.count) return nil;
+    NSMutableArray<NSDictionary *> *columns = [NSMutableArray new];
+    for (NSUInteger i = 0; i < drawn.count; i++) {
+        CGFloat width = [drawn[i][@"width"] doubleValue], want = [defined[i][@"width"] doubleValue];
+        BOOL last = !strip && i + 1 == drawn.count, whole = drawn.count == defined.count;
+        if (last ? width < want - 3 && (whole || [drawn[i][@"x"] doubleValue] + want < end - 20) : fabs(width - want) > 3) return nil;
+        if (last && !whole && width > want + 3) return nil;
+        NSMutableDictionary *column = [defined[i] mutableCopy];
+        column[@"x"] = drawn[i][@"x"]; column[@"width"] = @(MIN(width, last ? want : width));
+        [columns addObject:column];
+    }
+    return columns;
 }
 
 // The rows a list box draws, each once: cells in different fonts sit a point or two apart on one
@@ -500,7 +535,7 @@ static CGFloat RowPitch(NSArray<NSDictionary *> *rows) {
 
 // The cell of a list box at a point, in the bridge's grid identifiers; nil when no row or column
 // is certain there.
-static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, NSNumber *scrolled, NSNumber *header, NSInteger open, NSRect editor) {
+static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, NSNumber *scrolled, NSNumber *header, NSArray<NSDictionary *> *recorded, NSNumber *sideways, NSString *openColumn, NSInteger open, NSRect editor) {
     if (AXBDrawnBlank(layer)) return nil; // What it drew before is gone.
     NSRect object = ObjectRect(layer, info);
     NSMutableDictionary *sized = [info mutableCopy];
@@ -512,20 +547,28 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     if (!header && band <= 0 && ![info[@"showHeaders"] isEqual:@NO]) band = 22;
     if (band > 0) sized[@"headerHeight"] = @(band);
     else { [sized removeObjectForKey:@"headerHeight"]; sized[@"showHeaders"] = @NO; }
+    NSMutableArray<NSDictionary *> *defined = [NSMutableArray new];
+    for (NSDictionary *item in info[@"columns"]) if (![item[@"hidden"] boolValue]) [defined addObject:item];
+    NSArray<NSDictionary *> *known = PlacedColumns(layer, object, band, recorded, sideways, info[@"columns"]);
+    if (recorded && !known) return nil;
+    if (known) sized[@"placed"] = known;
     NSDictionary *model = AXBGenericFormsListbox(layer, sized);
     NSArray<NSDictionary *> *columns = model[@"columns"], *rows = MergedRows(model[@"rows"]);
     if (!rows.count) return nil;
+    if (!known) known = DefinedColumns(columns, defined, NSMaxX(object));
+    if (!known.count || known.count > columns.count) return nil;
     NSUInteger column = NSNotFound;
-    for (NSUInteger i = 0; i < columns.count; i++) {
-        CGFloat x = [columns[i][@"x"] doubleValue];
-        if (point.x >= x && point.x < x + [columns[i][@"width"] doubleValue]) column = i;
+    for (NSUInteger i = 0; i < known.count; i++) {
+        CGFloat x = [known[i][@"x"] doubleValue];
+        if (point.x >= x && point.x < x + [known[i][@"width"] doubleValue]) column = i;
     }
-    if (column == NSNotFound) return nil;
-    NSMutableArray<NSDictionary *> *defined = [NSMutableArray new];
-    for (NSDictionary *item in info[@"columns"]) if (![item[@"hidden"] boolValue]) [defined addObject:item];
-    NSString *key = ColumnKeys(columns, defined)[column];
+    // 4D's record numbers the open cell's column too.
+    NSString *opened = nil;
+    for (NSDictionary *item in info[@"columns"]) if (openColumn && [item[@"name"] isEqual:openColumn]) opened = item[@"key"];
+    if (column == NSNotFound || (open && recorded && ![known[column][@"key"] isEqual:opened])) return nil;
+    NSString *key = known[column][@"key"];
     if (!key.length) return nil;
-    CGFloat x = [columns[column][@"x"] doubleValue], width = [columns[column][@"width"] doubleValue];
+    CGFloat x = [known[column][@"x"] doubleValue], width = [known[column][@"width"] doubleValue];
     CGFloat body = NSMaxY(object) - band;
     if (band > 0 && point.y >= body)
         return @{@"identifier": AXBIdentifierAppend(table, @[@"header", key]), @"role": NSAccessibilityButtonRole, @"label": columns[column][@"header"],
@@ -561,8 +604,7 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     if (number < 1) return nil;
     NSArray *cells = drawn[@"cells"];
     NSString *text = column < cells.count ? cells[column] : @"";
-    BOOL textless = NO, ticked = NO;
-    for (NSDictionary *item in defined) if ([item[@"key"] isEqual:key]) { textless = [item[@"textless"] boolValue]; ticked = [item[@"tick"] boolValue]; }
+    BOOL textless = [known[column][@"textless"] boolValue], ticked = [known[column][@"tick"] boolValue];
     NSRect area = NSMakeRect(x, edge - pitch, width, pitch);
     NSString *identifier = AXBIdentifierAppend(table, @[absolute ? @"cell" : @"visible", [NSString stringWithFormat:@"%ld", (long)number], key]);
     // The tick box drawn in the cell. Of none, or of several, the state is not known.
@@ -596,7 +638,7 @@ static NSDictionary *OpenCell(AXBPlace place, CALayer *layer, NSDictionary *info
     if (!row) return nil;
     NSRect area = NSRectFromCGRect(editor.frame);
     CGPoint middle = CGPointMake(NSMidX(area), NSMidY(area));
-    NSMutableDictionary *cell = [CellAt(layer, info, middle, table, AXBRecordScrollTop(place.window, path), AXBRecordHeaderHeight(place.window, path), row, area) mutableCopy];
+    NSMutableDictionary *cell = [CellAt(layer, info, middle, table, AXBRecordScrollTop(place.window, path), AXBRecordHeaderHeight(place.window, path), AXBRecordColumns(place.window, path), AXBRecordScrollLeft(place.window, path), AXBRecordOpenColumn(place.window, path), row, area) mutableCopy];
     if (![cell[@"role"] isEqual:NSAccessibilityCellRole]) return nil;
     [cell removeObjectForKey:@"value"];
     NSString *drawn = AXBDrawnBlank(editor) ? @"" : Drawn(editor), *key = [cell[@"identifier"] lastPathComponent];
@@ -658,7 +700,7 @@ static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *ob
         if (point || open) {
             NSMutableDictionary *cell = [open mutableCopy];
             if (point && !NSPointInRect(NSPointFromCGPoint(*point), [open[@"area"] rectValue])) {
-                cell = [CellAt(layer, info, *point, identifier, AXBRecordScrollTop(place.window, path), AXBRecordHeaderHeight(place.window, path), 0, NSZeroRect) mutableCopy];
+                cell = [CellAt(layer, info, *point, identifier, AXBRecordScrollTop(place.window, path), AXBRecordHeaderHeight(place.window, path), AXBRecordColumns(place.window, path), AXBRecordScrollLeft(place.window, path), nil, 0, NSZeroRect) mutableCopy];
                 cell[@"at"] = [NSValue valueWithPoint:NSPointFromCGPoint(*point)];
             }
             if (cell) { [facts removeObjectForKey:@"help"]; label = cell[@"label"]; [facts addEntriesFromDictionary:cell]; facts[@"part"] = @YES; if (cell[@"area"]) area = [cell[@"area"] rectValue]; }

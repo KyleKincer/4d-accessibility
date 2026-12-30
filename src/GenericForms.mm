@@ -62,7 +62,7 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
                     NSDictionary *columnMetadata = [column[@"axb"] isKindOfClass:NSDictionary.class] ? column[@"axb"] : nil;
                     NSString *columnKey = [columnMetadata[@"automationKey"] isKindOfClass:NSString.class] && [columnMetadata[@"automationKey"] length] ? columnMetadata[@"automationKey"]
                                         : [column[@"name"] isKindOfClass:NSString.class] ? column[@"name"] : @"";
-                    [columns addObject:@{@"header": title, @"key": columnKey,
+                    [columns addObject:@{@"header": title, @"key": columnKey, @"name": [column[@"name"] isKindOfClass:NSString.class] ? column[@"name"] : @"",
                                          // A column without a width is drawn at its minimum width.
                                          @"width": [column[@"width"] isKindOfClass:NSNumber.class] ? column[@"width"] :
                                                    [column[@"minWidth"] isKindOfClass:NSNumber.class] ? column[@"minWidth"] : @80,
@@ -474,8 +474,12 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
     // application can hide and resize columns, so the definition alone does not place them.
     CGFloat band = [info[@"headerHeight"] doubleValue];
     if (band <= 0 && ![info[@"showHeaders"] isEqual:@NO]) band = 22;
-    NSArray<NSNumber *> *separators = band > 0 ? HeaderSeparators(layer, object, band) : @[];
-    if (separators.count) {
+    // Where 4D's own record places the columns, each is certain and nothing is measured.
+    NSArray<NSDictionary *> *placed = info[@"placed"];
+    NSArray<NSNumber *> *separators = band > 0 && !placed ? HeaderSeparators(layer, object, band) : @[];
+    if (placed) {
+        [columns addObjectsFromArray:placed];
+    } else if (separators.count) {
         NSMutableArray<NSNumber *> *edges = [NSMutableArray arrayWithObject:@(NSMinX(object) + 1)];
         for (NSNumber *x in separators) if (x.doubleValue - edges.lastObject.doubleValue >= 8) [edges addObject:x];
         CGFloat end = NSMaxX(object) - 1;
@@ -562,7 +566,7 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
             }
             NSArray<NSNumber *> *widest = nil;
             for (NSArray *xs in byLine.allValues) if (xs.count > widest.count) widest = [xs sortedArrayUsingSelector:@selector(compare:)];
-            for (NSUInteger i = 1; i < widest.count; i++)
+            for (NSUInteger i = 1; !placed && i < widest.count; i++)
                 if (widest[i].doubleValue - widest[i - 1].doubleValue >= 12 && widest[i].doubleValue - 3 > starts.lastObject.doubleValue + 8)
                     [starts addObject:@(widest[i].doubleValue - 3)];
             CGFloat end = [named[c][@"x"] doubleValue] + [named[c][@"width"] doubleValue];
@@ -1047,6 +1051,7 @@ NSRect AXBGenericFormsObjectArea(CALayer *layer, NSDictionary *info) { return Ob
 // Read each time: the cache keeps layers weakly, and one of a closing window may be going away.
 NSNumber *AXBGenericFormsDrawnState(CALayer *layer, CGFloat inset) { return ReadDrawnState(layer, inset); }
 NSDictionary *AXBGenericFormsListbox(CALayer *layer, NSDictionary *info) { return ListboxModel(layer, info, ObjectArea(layer, info), NO); }
+NSArray<NSNumber *> *AXBGenericFormsColumnLines(CALayer *layer, NSRect object, CGFloat band) { return HeaderSeparators(layer, object, band); }
 NSArray<NSDictionary *> *AXBGenericFormsTabs(CALayer *layer, NSString *key) { return TabEntries(layer, key); }
 NSString *AXBGenericFormsFocusedObject(NSWindow *window, CALayer *form) { return RecordedFocus(window, form); }
 

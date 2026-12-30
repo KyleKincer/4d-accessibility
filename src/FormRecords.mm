@@ -150,6 +150,41 @@ NSInteger AXBRecordOpenRow(NSWindow *window, NSArray<NSString *> *path) {
     return cell[0] > 0 && cell[1] > 0 ? cell[1] : 0;
 }
 
+// The grid view's records of its columns, hidden ones too.
+static NSArray<NSDictionary *> *GridColumns(uintptr_t grid) {
+    uintptr_t from = grid ? Pointer(grid + 0x268) : 0, to = grid ? Pointer(grid + 0x270) : 0;
+    if (!from || to <= from || to - from > 8 * 512) return nil;
+    NSMutableArray *columns = [NSMutableArray new];
+    for (uintptr_t at = from; at < to; at += 8) {
+        uintptr_t column = Pointer(at);
+        int16_t width = 0;
+        uint8_t shown = 0;
+        NSString *name = column ? Text(column + 0x68) : nil;
+        // The last can be the empty strip beside the columns, which has no name.
+        if (!name && column && at + 8 == to) name = @"";
+        if (!name || !Read(column + 0xc, &width, sizeof width) || !Read(column + 0x14, &shown, 1) || width < 0 || shown > 1) return nil;
+        [columns addObject:@{@"name": name, @"width": @(width), @"shown": @(shown)}];
+    }
+    return columns;
+}
+
+NSArray<NSDictionary *> *AXBRecordColumns(NSWindow *window, NSArray<NSString *> *path) {
+    NSNumber *enabled = nil;
+    AXBRecord record = NSThread.isMainThread ? Found(window, path, &enabled) : AXBRecord{0, 0};
+    NSArray *columns = record.object ? GridColumns(Pointer(record.object + 0x240)) : nil;
+    return [columns filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"shown == YES"]];
+}
+
+NSString *AXBRecordOpenColumn(NSWindow *window, NSArray<NSString *> *path) {
+    if (!AXBRecordOpenRow(window, path)) return nil;
+    NSNumber *enabled = nil;
+    AXBRecord record = Found(window, path, &enabled);
+    int32_t number = 0;
+    NSArray<NSDictionary *> *columns = record.object ? GridColumns(Pointer(record.object + 0x240)) : nil;
+    if (!Read(record.object + 0x2c0, &number, sizeof number) || number < 1 || (NSUInteger)number > columns.count) return nil;
+    return columns[(NSUInteger)number - 1][@"name"];
+}
+
 // The frame that scrolls a list box's rows: that of the first pane of its grid view.
 static uintptr_t RowFrame(NSWindow *window, NSArray<NSString *> *path) {
     NSNumber *enabled = nil;
@@ -169,6 +204,14 @@ NSNumber *AXBRecordScrollTop(NSWindow *window, NSArray<NSString *> *path) {
     uintptr_t frame = RowFrame(window, path);
     double offset = -1;
     return frame && Read(frame + 0x230, &offset, sizeof offset) && std::isfinite(offset) && offset >= 0 && offset < 1e9 ? @(offset) : nil;
+}
+
+NSNumber *AXBRecordScrollLeft(NSWindow *window, NSArray<NSString *> *path) {
+    uintptr_t frame = RowFrame(window, path);
+    double offset = -1, left = -1;
+    // Beside columns that do not scroll, the rest start further in.
+    if (!frame || !Read(frame + 0x88, &left, sizeof left) || !Read(frame + 0x228, &offset, sizeof offset)) return nil;
+    return std::isfinite(offset) && offset >= 0 && offset < 1e6 && left >= 0 && left < 0.5 ? @(offset) : nil;
 }
 
 NSNumber *AXBRecordHeaderHeight(NSWindow *window, NSArray<NSString *> *path) {

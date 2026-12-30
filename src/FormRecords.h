@@ -16,6 +16,14 @@ NSNumber *AXBRecordEnabled(NSWindow *window, NSArray<NSString *> *path);
 NSInteger AXBRecordOpenRow(NSWindow *window, NSArray<NSString *> *path);
 // How far the list box at the path is scrolled down, in points.
 NSNumber *AXBRecordScrollTop(NSWindow *window, NSArray<NSString *> *path);
+// The columns the list box at the path shows, in their order, each with its object "name" and its
+// "width" in points, as code or the user last left them; nil when any of them cannot be read.
+NSArray<NSDictionary *> *AXBRecordColumns(NSWindow *window, NSArray<NSString *> *path);
+// How far the list box at the path is scrolled sideways, in points; nil also when it has columns
+// that do not scroll.
+NSNumber *AXBRecordScrollLeft(NSWindow *window, NSArray<NSString *> *path);
+// The object name of the column whose cell is open for typing; nil when none is.
+NSString *AXBRecordOpenColumn(NSWindow *window, NSArray<NSString *> *path);
 // How high the titles above the list box's rows are, in points; 0 when it shows none.
 NSNumber *AXBRecordHeaderHeight(NSWindow *window, NSArray<NSString *> *path);
 // The path of the object that has 4D's keyboard focus, through its subforms. It tells apart objects

@@ -2475,6 +2475,97 @@ static void LightFocusTest(NSWindow *window, NSView *view) {
     [client removeFromSuperview]; [saisie removeFromSuperview];
 }
 
+// A list whose first column has no title, drawn with a given set of lines between its titles.
+static void LightColumnsTest(NSView *(^show)(NSWindow *), CGFloat height) {
+    NSWindow *window = Window(@"AXB light columns");
+    NSView *view = show(window);
+    CALayer *context = view.layer.sublayers.lastObject;
+    MessageLayer(context, @"cardsTitle", NSMakeRect(20, height - 27, 60, 17), @[@"Cards"]);
+    CALayer *rows = MessageLayer(context, @"cardRows", NSMakeRect(15, height - 40 - 96 - 5, 310, 106), nil);
+    auto draw = [&](NSArray<NSNumber *> *lines, NSArray<NSArray *> *titles) {
+        CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+        CGContextRef paint = CGBitmapContextCreate(NULL, 310, 106, 8, 0, gray, kCGImageAlphaNone);
+        CGContextSetGrayFillColor(paint, 0.95, 1); CGContextFillRect(paint, CGRectMake(0, 0, 310, 106));
+        CGContextSetGrayFillColor(paint, 0.6, 1);
+        for (NSNumber *x in lines) CGContextFillRect(paint, CGRectMake(x.doubleValue, 0, 1, 106));
+        CGImageRef image = CGBitmapContextCreateImage(paint);
+        rows.contents = (__bridge id)image;
+        CGImageRelease(image); CGContextRelease(paint); CGColorSpaceRelease(gray);
+        NSMutableArray *texts = [NSMutableArray new], *origins = [NSMutableArray new];
+        NSMutableDictionary *boxes = [NSMutableDictionary new];
+        for (NSArray *title in titles) {
+            boxes[@(texts.count)] = [NSValue valueWithRect:NSMakeRect([title[1] doubleValue], 6, 30, 14)];
+            [texts addObject:title[0]]; [origins addObject:[NSValue valueWithPoint:NSMakePoint([title[1] doubleValue], 13)]];
+        }
+        for (int row = 0; row < 3; row++) { [texts addObject:@"Ada"]; [origins addObject:[NSValue valueWithPoint:NSMakePoint(40, 36 + 20 * row)]]; }
+        AXBDrawnTextRecordForTesting(rows, texts);
+        AXBDrawnTextRecordOriginsForTesting(rows, origins);
+        AXBDrawnTextRecordThemedBoxesForTesting(rows, boxes);
+    };
+    // The column named at a point of the second row; empty when only the list answers.
+    NSString *(^column)(CGFloat) = ^NSString *(CGFloat x) {
+        NSString *found = [AXBLightElementAtPoint([window convertPointToScreen:[view convertPoint:NSMakePoint(15 + x, height - 35 - 52) toView:nil]]) accessibilityIdentifier];
+        return [found containsString:@"/cell/"] || [found containsString:@"/visible/"] ? found.lastPathComponent : @"";
+    };
+    NSArray *titles = @[@[@"Holder", @50], @[@"Kind", @130], @[@"Bank", @190]];
+    unsigned int version = AXBHostVersion();
+    AXBHooksConfigure(0x2100);
+    draw(@[@31, @121, @181, @241], titles);
+    Check([column(15) isEqual:@"gap"] && [column(60) isEqual:@"holder"] && [column(150) isEqual:@"kind"], "without 4D's record, columns drawn as they are defined are named");
+    draw(@[@121, @181, @241], titles);
+    Check(!column(15).length && !column(60).length && !column(150).length, "a line that was not found leaves every column unnamed, rather than one taken for its neighbour");
+    draw(@[@31, @91, @181, @241], titles);
+    Check(!column(60).length && !column(150).length, "as many lines in other places name none either");
+
+    // The same list with 4D's record of its columns.
+    struct AXBTestEntry **entries[1];
+    void *none[1] = {NULL};
+    char *kept = (char *)calloc(1, 0x600);
+    int64_t *table = (int64_t *)calloc(8, sizeof *table); table[1] = 0x360;
+    *(int64_t **)kept = table + 4;
+    TestRecord(kept + 0x360, @[@"cardRows"], none, entries);
+    char *object = (char *)(*entries[0])->object, *grid = (char *)calloc(1, 0x300), *node = (char *)calloc(1, 0x40), *pane = (char *)calloc(1, 0x400), *frame = (char *)calloc(1, 0x300);
+    *(char **)(object + 0x240) = grid; *(char **)(grid + 0x230) = node; *(char **)(node + 0x18) = pane; *(char **)(pane + 0x2b8) = frame;
+    *(uint16_t *)(pane + 0x3ae) = 1; *(uint16_t *)(pane + 0x3b0) = 1;
+    *(double *)(frame + 0x90) = 17;
+    auto record = [&](NSArray<NSArray *> *columns) {
+        char **list = (char **)calloc(columns.count, sizeof *list);
+        for (NSUInteger i = 0; i < columns.count; i++) {
+            NSString *name = columns[i][0];
+            unichar *characters = (unichar *)calloc(name.length + 1, sizeof(unichar)); [name getCharacters:characters range:NSMakeRange(0, name.length)];
+            list[i] = (char *)calloc(1, 0x100);
+            *(int16_t *)(list[i] + 0xc) = [columns[i][1] shortValue]; *(uint8_t *)(list[i] + 0x14) = [columns[i][2] boolValue];
+            *(unichar **)(list[i] + 0x78) = characters; *(int32_t *)(list[i] + 0x80) = (int32_t)name.length;
+        }
+        *(char ***)(grid + 0x268) = list; *(char ***)(grid + 0x270) = list + columns.count;
+        usleep(30000);
+    };
+    XMacNSView_saisierec *saisie = [[XMacNSView_saisierec alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+    saisie.record = (struct AXBTestRecord *)kept;
+    [window.contentView addSubview:saisie];
+    AXBHooksConfigure(0x2008);
+    draw(@[@121, @181, @241], titles);
+    record(@[@[@"gap", @25, @YES], @[@"holder", @90, @YES], @[@"kind", @60, @YES], @[@"bank", @60, @YES], @[@"", @0, @NO]]);
+    Check([column(15) isEqual:@"gap"] && [column(60) isEqual:@"holder"] && [column(150) isEqual:@"kind"], "4D's record names every column, also where a line was not found");
+    record(@[@[@"gap", @25, @NO], @[@"kind", @60, @YES], @[@"holder", @140, @YES], @[@"bank", @60, @YES]]);
+    draw(@[@66, @206, @266], @[@[@"Kind", @10], @[@"Holder", @100], @[@"Bank", @215]]);
+    Check([column(15) isEqual:@"kind"] && [column(150) isEqual:@"holder"] && [column(230) isEqual:@"bank"], "a column hidden, moved or resized since is named as it is now");
+    *(double *)(frame + 0x228) = 60;
+    draw(@[@146, @206], @[@[@"Holder", @40], @[@"Bank", @155]]);
+    usleep(30000);
+    Check([column(15) isEqual:@"holder"] && [column(170) isEqual:@"bank"], "so is one scrolled sideways");
+    *(double *)(frame + 0x88) = 60;
+    usleep(30000);
+    Check(!column(15).length && !column(170).length, "beside columns that do not scroll, none is named");
+    *(double *)(frame + 0x228) = 0; *(double *)(frame + 0x88) = 0;
+    draw(@[@31, @121, @181, @241], titles);
+    usleep(30000);
+    Check(!column(15).length && !column(60).length && !column(150).length, "where the drawn titles do not agree with the record, none is named");
+    AXBHooksConfigure(version);
+    [saisie removeFromSuperview];
+    [window close];
+}
+
 static void LightAnswersTest(void) {
     AXBActivationSetActiveForTesting(NO);
     auto object = [](NSString *type, CGFloat left, CGFloat top, CGFloat width, CGFloat height, NSDictionary *more) {
@@ -2498,6 +2589,8 @@ static void LightAnswersTest(void) {
     NSDictionary *order = @{@"pages": @[@{@"objects": @{@"orderTitle": object(@"text", 20, 10, 60, 17, @{@"text": @"Order"}), @"lines": object(@"listbox", 20, 40, 300, 96, @{@"headerHeight": @"1em", @"columns": @[
         @{@"name": @"item", @"header": @{@"text": @"Item"}, @"width": @160}, @{@"name": @"ship", @"header": @{@"text": @"Ship"}, @"width": @60, @"controlType": @"checkbox", @"dataSourceTypeHint": @"boolean"},
         @{@"name": @"count", @"header": @{@"text": @"Count"}, @"width": @60}]})}}]};
+    NSDictionary *cards = @{@"pages": @[@{@"objects": @{@"cardsTitle": object(@"text", 20, 10, 60, 17, @{@"text": @"Cards"}), @"cardRows": object(@"listbox", 20, 40, 300, 96, @{@"headerHeight": @"17px", @"columns": @[
+        @{@"name": @"gap", @"width": @25}, @{@"name": @"holder", @"header": @{@"text": @"Holder"}, @"width": @90}, @{@"name": @"kind", @"header": @{@"text": @"Kind"}, @"width": @60}, @{@"name": @"bank", @"header": @{@"text": @"Bank"}, @"width": @60}]})}}]};
     // Forms with the same objects: two differ in a list's columns, the third in where it puts the list.
     auto pair = [&](CGFloat top, NSArray<NSString *> *titles, NSString *label) {
         NSMutableArray *columns = [NSMutableArray new];
@@ -2506,7 +2599,7 @@ static void LightAnswersTest(void) {
     };
     // Two forms only their names tell apart.
     NSDictionary *twin = @{@"pages": @[@{@"objects": @{@"a": object(@"button", 10, 10, 50, 20, nil), @"b": object(@"button", 70, 10, 50, 20, nil), @"c": object(@"button", 130, 10, 50, 20, nil)}}]};
-    NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/Order": order, @"Forms/PairShort": pair(60, @[@"Item"], @"Notes"), @"Forms/PairLong": pair(60, @[@"Item", @"Ship"], @"Password"), @"Forms/PairLow": pair(90, @[@"Item"], @"Notes"), @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
+    NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/Order": order, @"Forms/Cards": cards, @"Forms/PairShort": pair(60, @[@"Item"], @"Notes"), @"Forms/PairLong": pair(60, @[@"Item", @"Ship"], @"Password"), @"Forms/PairLow": pair(90, @[@"Item"], @"Notes"), @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
     AXBFormCatalogSetProjectForTesting(project);
     AXBLightLoadIndexForTesting();
 
@@ -2616,6 +2709,7 @@ static void LightAnswersTest(void) {
     Check([lower[0] hasPrefix:@"axb/PairLow/pairRows"], "and the one that puts them where they are, also after another of them was shown");
     Check([unknown[0] hasPrefix:@"axb/form/pairRows"] && [unknown[1] isEqual:NSAccessibilitySecureTextFieldSubrole] && ![shorter[1] length], "where nothing tells them apart, neither is named, and a field that either protects is secure");
 
+    LightColumnsTest(show, height);
     // A list box's tick boxes, as 4D draws them.
     NSWindow *orderWindow = Window(@"AXB light ticks");
     NSView *orderView = show(orderWindow);
