@@ -2495,12 +2495,18 @@ static void LightAnswersTest(void) {
         @"partTwo": object(@"subform", 150, 200, 110, 40, @{@"detailForm": @"Part"})};
     NSDictionary *form = @{@"axb": @{@"automationKey": @"customer.main"}, @"pages": @[@{@"objects": objects}]};
     NSDictionary *part = @{@"pages": @[@{@"objects": @{@"btnGo": object(@"button", 5, 5, 40, 24, @{@"text": @"Go"}), @"line": object(@"input", 50, 5, 50, 18, nil)}}]};
-    NSDictionary *order = @{@"pages": @[@{@"objects": @{@"orderTitle": object(@"text", 20, 10, 60, 17, @{@"text": @"Order"}), @"lines": object(@"listbox", 20, 40, 300, 96, @{@"columns": @[
+    NSDictionary *order = @{@"pages": @[@{@"objects": @{@"orderTitle": object(@"text", 20, 10, 60, 17, @{@"text": @"Order"}), @"lines": object(@"listbox", 20, 40, 300, 96, @{@"headerHeight": @"1em", @"columns": @[
         @{@"name": @"item", @"header": @{@"text": @"Item"}, @"width": @160}, @{@"name": @"ship", @"header": @{@"text": @"Ship"}, @"width": @60, @"controlType": @"checkbox", @"dataSourceTypeHint": @"boolean"},
         @{@"name": @"count", @"header": @{@"text": @"Count"}, @"width": @60}]})}}]};
+    // Forms with the same objects: two differ in a list's columns, the third in where it puts the list.
+    auto pair = [&](CGFloat top, NSArray<NSString *> *titles, NSString *label) {
+        NSMutableArray *columns = [NSMutableArray new];
+        for (NSString *title in titles) [columns addObject:@{@"name": title.lowercaseString, @"header": @{@"text": title}, @"width": @100}];
+        return @{@"pages": @[@{@"objects": @{@"pairText": object(@"input", 20, 20, 100, 17, @{@"axb": @{@"label": label}}), @"pairRows": object(@"listbox", 20, top, 300, 96, @{@"columns": columns})}}]};
+    };
     // Two forms only their names tell apart.
     NSDictionary *twin = @{@"pages": @[@{@"objects": @{@"a": object(@"button", 10, 10, 50, 20, nil), @"b": object(@"button", 70, 10, 50, 20, nil), @"c": object(@"button", 130, 10, 50, 20, nil)}}]};
-    NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/Order": order, @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
+    NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/Order": order, @"Forms/PairShort": pair(60, @[@"Item"], @"Notes"), @"Forms/PairLong": pair(60, @[@"Item", @"Ship"], @"Password"), @"Forms/PairLow": pair(90, @[@"Item"], @"Notes"), @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
     AXBFormCatalogSetProjectForTesting(project);
     AXBLightLoadIndexForTesting();
 
@@ -2583,6 +2589,33 @@ static void LightAnswersTest(void) {
     Check(!AXBActivationIsActive(), "none of these questions wakes the process");
     [window close];
 
+    // Each of the forms with the same objects is told by its own columns or places, whichever came first.
+    __block int pairs = 0;
+    NSArray<id> *(^showPair)(CGFloat, NSArray<NSString *> *) = ^NSArray<id> *(CGFloat top, NSArray<NSString *> *titles) {
+        NSWindow *pairWindow = Window([NSString stringWithFormat:@"AXB light pair %d", ++pairs]);
+        NSView *pairView = show(pairWindow);
+        CALayer *pairContext = pairView.layer.sublayers.lastObject;
+        MessageLayer(pairContext, @"pairText", NSMakeRect(10, height - 20 - 17 - 23, 133, 50), @[@"text"]);
+        CALayer *rows = MessageLayer(pairContext, @"pairRows", NSMakeRect(15, height - top - 96 - 5, 310, 106), [titles arrayByAddingObject:@"Pen"]);
+        NSMutableArray *at = [NSMutableArray new];
+        NSMutableDictionary *boxes = [NSMutableDictionary new];
+        for (NSUInteger i = 0; i < titles.count; i++) {
+            [at addObject:[NSValue valueWithPoint:NSMakePoint(8 + 100 * i, 16)]];
+            boxes[@(i)] = [NSValue valueWithRect:NSMakeRect(8 + 100 * i, 7, 80, 18)];
+        }
+        [at addObject:[NSValue valueWithPoint:NSMakePoint(8, 42)]];
+        AXBDrawnTextRecordOriginsForTesting(rows, at);
+        AXBDrawnTextRecordThemedBoxesForTesting(rows, boxes);
+        id (^point)(CGFloat, CGFloat) = ^id(CGFloat x, CGFloat y) { return AXBLightElementAtPoint([pairWindow convertPointToScreen:[pairView convertPoint:NSMakePoint(x, height - y) toView:nil]]) ?: NSNull.null; };
+        NSArray *found = @[[point(150, top + 11) accessibilityIdentifier] ?: @"", [point(60, 28) accessibilitySubrole] ?: @""];
+        [pairWindow close];
+        return found;
+    };
+    NSArray *shorter = showPair(60, @[@"Item"]), *longer = showPair(60, @[@"Item", @"Ship"]), *lower = showPair(90, @[@"Item"]), *unknown = showPair(60, @[]);
+    Check([shorter[0] hasPrefix:@"axb/PairShort/pairRows"] && [longer[0] isEqual:@"axb/PairLong/pairRows/header/ship"], "of forms with the same objects, the one whose columns the list draws is used");
+    Check([lower[0] hasPrefix:@"axb/PairLow/pairRows"], "and the one that puts them where they are, also after another of them was shown");
+    Check([unknown[0] hasPrefix:@"axb/form/pairRows"] && [unknown[1] isEqual:NSAccessibilitySecureTextFieldSubrole] && ![shorter[1] length], "where nothing tells them apart, neither is named, and a field that either protects is secure");
+
     // A list box's tick boxes, as 4D draws them.
     NSWindow *orderWindow = Window(@"AXB light ticks");
     NSView *orderView = show(orderWindow);
@@ -2603,6 +2636,7 @@ static void LightAnswersTest(void) {
     Check([[off accessibilityValue] isEqual:@0] && [[on accessibilityValue] isEqual:@1] && [[mixed accessibilityValue] isEqual:@2], "its value is what 4D drew: 0, 1, or 2 for mixed");
     id text = cell(240, 1);
     Check([[text accessibilityRole] isEqual:NSAccessibilityCellRole] && [[text accessibilityValue] isEqual:@"1"], "a cell whose text is 1 is not a tick box");
+    Check([[text accessibilityIdentifier] hasSuffix:@"/lines/visible/2/count"], "rows are counted from below titles whose height is given in lines of text");
     AXBDrawnTicksRecordForTesting(lines, @[tick(187, 0, 1, YES), tick(187, 1, 1, YES)]);
     usleep(30000);
     Check([[off accessibilityValue] isEqual:@1], "an element held reads the state drawn now");

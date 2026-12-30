@@ -150,21 +150,30 @@ NSInteger AXBRecordOpenRow(NSWindow *window, NSArray<NSString *> *path) {
     return cell[0] > 0 && cell[1] > 0 ? cell[1] : 0;
 }
 
-NSNumber *AXBRecordScrollTop(NSWindow *window, NSArray<NSString *> *path) {
+// The frame that scrolls a list box's rows: that of the first pane of its grid view.
+static uintptr_t RowFrame(NSWindow *window, NSArray<NSString *> *path) {
     NSNumber *enabled = nil;
     AXBRecord record = NSThread.isMainThread ? Found(window, path, &enabled) : AXBRecord{0, 0};
-    // The list's grid view, its first pane and the frame that scrolls in it.
     uintptr_t grid = record.object ? Pointer(record.object + 0x240) : 0, node = grid ? Pointer(grid + 0x230) : 0;
     for (int i = 0; node && i < 8; i++) {
         struct { uintptr_t next, pane; } link;
         uint16_t place[2];
-        if (!Read(node + 0x10, &link, sizeof link) || link.pane & 7 || !Read(link.pane + 0x3ae, place, sizeof place)) return nil;
-        if (place[0] == 1 && place[1] == 1) {
-            uintptr_t frame = Pointer(link.pane + 0x2b8);
-            double offset = -1;
-            return frame && Read(frame + 0x230, &offset, sizeof offset) && std::isfinite(offset) && offset >= 0 && offset < 1e9 ? @(offset) : nil;
-        }
+        if (!Read(node + 0x10, &link, sizeof link) || link.pane & 7 || !Read(link.pane + 0x3ae, place, sizeof place)) return 0;
+        if (place[0] == 1 && place[1] == 1) return Pointer(link.pane + 0x2b8);
         node = link.next & 7 ? 0 : link.next;
     }
-    return nil;
+    return 0;
+}
+
+NSNumber *AXBRecordScrollTop(NSWindow *window, NSArray<NSString *> *path) {
+    uintptr_t frame = RowFrame(window, path);
+    double offset = -1;
+    return frame && Read(frame + 0x230, &offset, sizeof offset) && std::isfinite(offset) && offset >= 0 && offset < 1e9 ? @(offset) : nil;
+}
+
+NSNumber *AXBRecordHeaderHeight(NSWindow *window, NSArray<NSString *> *path) {
+    uintptr_t frame = RowFrame(window, path);
+    double top = -1;
+    // The rows start below the titles.
+    return frame && Read(frame + 0x90, &top, sizeof top) && std::isfinite(top) && top >= 0 && top < 1000 ? @(top) : nil;
 }

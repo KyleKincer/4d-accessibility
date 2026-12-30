@@ -105,6 +105,52 @@ static NSUInteger Placed(CALayer *context, NSDictionary<NSString *, NSDictionary
     return count;
 }
 
+// The titles HIToolbox drew in a list box's layer.
+static NSArray<NSString *> *DrawnTitles(CALayer *layer) {
+    NSArray<NSString *> *texts = AXBDrawnTextWithThemedForLayer(layer);
+    NSMutableArray *titles = [NSMutableArray new];
+    for (NSNumber *index in [AXBDrawnTextThemedBoxesForLayer(layer).allKeys sortedArrayUsingSelector:@selector(compare:)])
+        if (index.unsignedIntegerValue < texts.count) [titles addObject:[texts[index.unsignedIntegerValue] stringByReplacingOccurrencesOfString:@" " withString:@""]];
+    return titles;
+}
+
+// How well a definition's columns agree with the titles its list boxes draw.
+static NSInteger Titled(CALayer *context, NSDictionary<NSString *, NSDictionary *> *objects) {
+    NSInteger count = 0;
+    for (CALayer *layer in context.sublayers) {
+        NSDictionary *info = layer.name ? objects[layer.name] : nil;
+        if (![info[@"type"] isEqual:@"listbox"]) continue;
+        NSCountedSet *drawn = [NSCountedSet setWithArray:DrawnTitles(layer)];
+        if (!drawn.count) continue;
+        for (NSDictionary *column in info[@"columns"]) {
+            NSString *title = [column[@"header"] stringByReplacingOccurrencesOfString:@" " withString:@""];
+            if (!title.length || [column[@"hidden"] boolValue]) continue;
+            if ([drawn countForObject:title]) { count++; [drawn removeObject:title]; } else count--;
+        }
+    }
+    return count;
+}
+
+static BOOL NamesPassword(NSDictionary *info, NSString *name);
+
+// What several definitions agree on, where nothing tells which of them is drawn.
+static NSDictionary *Common(NSArray<NSDictionary *> *forms) {
+    NSMutableDictionary *objects = [NSMutableDictionary new];
+    [(NSDictionary *)forms.firstObject[@"objects"] enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSDictionary *info, BOOL *stop) {
+        (void)stop;
+        NSMutableDictionary *kept = [info mutableCopy];
+        for (NSDictionary *form in forms) {
+            NSDictionary *other = form[@"objects"][name];
+            if (![other[@"type"] isEqual:info[@"type"]]) return;
+            for (NSString *key in info) if (![other[key] isEqual:info[key]]) [kept removeObjectForKey:key];
+            // A field that any of them protects may hold a password.
+            if (NamesPassword(other, name)) kept[@"protected"] = @YES;
+        }
+        objects[name] = kept;
+    }];
+    return objects;
+}
+
 // The form a context draws: the one that defines its objects, and of several, the one that puts
 // them where they are. Forms that only their names tell apart leave the name unknown, "form", as
 // the bridge publishes a form it cannot name: a wrong name would be worse.
@@ -114,6 +160,18 @@ static NSDictionary *MatchContext(CALayer *context) {
     if (!names.count) return nil;
     NSString *signature = [names componentsJoinedByString:@"\n"];
     NSDictionary *known = Matches[signature];
+    if ([known[@"several"] boolValue]) {
+        // Forms with the same objects differ in where they put them, or in their lists' columns.
+        NSMutableString *layout = [signature mutableCopy];
+        for (CALayer *layer in context.sublayers) {
+            if (!layer.name.length) continue;
+            CGRect frame = layer.frame;
+            [layout appendFormat:@"\n%d %d %d", (int)lround(CGRectGetMinX(frame)), (int)lround(CGRectGetHeight(context.bounds) - CGRectGetMaxY(frame)), (int)lround(CGRectGetWidth(frame))];
+            if ([known[@"lists"] containsObject:layer.name]) [layout appendFormat:@" %@", [DrawnTitles(layer) componentsJoinedByString:@"\t"]];
+        }
+        signature = layout;
+        known = Matches[signature];
+    }
     if (known) return known;
     std::unordered_map<uint32_t, NSUInteger> votes;
     for (NSString *name in names) {
@@ -131,17 +189,26 @@ static NSDictionary *MatchContext(CALayer *context) {
         std::sort(tied.begin(), tied.end());
         if (tied.size() <= 512) {
             NSMutableArray<NSDictionary *> *best = [NSMutableArray new];
-            NSUInteger placed = 0;
+            NSMutableSet<NSString *> *lists = [NSMutableSet new];
+            NSInteger placed = NSIntegerMin;
             for (uint32_t form : tied) {
                 NSDictionary *candidate = FormNamed(IndexKeys[form]);
                 if (!candidate) continue;
-                NSUInteger count = tied.size() > 1 ? Placed(context, candidate[@"objects"]) : 0;
+                if (tied.size() > 1)
+                    for (NSString *name in names) if ([candidate[@"objects"][name][@"type"] isEqual:@"listbox"]) [lists addObject:name];
+                NSInteger count = tied.size() > 1 ? (NSInteger)Placed(context, candidate[@"objects"]) + Titled(context, candidate[@"objects"]) : 0;
                 if (count > placed) { [best removeAllObjects]; placed = count; }
                 if (count == placed) [best addObject:candidate];
             }
             NSSet *published = [NSSet setWithArray:[best valueForKey:@"name"]];
-            if (published.count == 1) match = best.firstObject;
-            else if (best.count) match = @{@"name": @"form", @"objects": best.firstObject[@"objects"]};
+            if (best.count == 1) match = best.firstObject;
+            else if (best.count) match = @{@"name": published.count == 1 ? published.anyObject : @"form", @"objects": Common(best)};
+            if (tied.size() > 1) {
+                // The names alone stand for several forms: keep this one under its layout.
+                if (!Matches || Matches.count > 512) Matches = [NSMutableDictionary new];
+                NSString *plain = [names componentsJoinedByString:@"\n"];
+                if (!Matches[plain]) { Matches[plain] = @{@"several": @YES, @"lists": lists}; return MatchContext(context); }
+            }
         }
     }
     if (!Matches || Matches.count > 512) Matches = [NSMutableDictionary new];
@@ -433,11 +500,18 @@ static CGFloat RowPitch(NSArray<NSDictionary *> *rows) {
 
 // The cell of a list box at a point, in the bridge's grid identifiers; nil when no row or column
 // is certain there.
-static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, NSNumber *scrolled, NSInteger open, NSRect editor) {
+static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, NSNumber *scrolled, NSNumber *header, NSInteger open, NSRect editor) {
     if (AXBDrawnBlank(layer)) return nil; // What it drew before is gone.
     NSRect object = ObjectRect(layer, info);
     NSMutableDictionary *sized = [info mutableCopy];
     sized[@"width"] = @(NSWidth(object)); sized[@"height"] = @(NSHeight(object));
+    // The height of the titles as 4D has it. A definition can give it in lines of text, whose height
+    // depends on the font: that of 4D's own is used where the record cannot be read.
+    CGFloat band = header ? header.doubleValue : [info[@"headerHeight"] doubleValue];
+    if (!header && [info[@"headerHeight"] isKindOfClass:NSString.class] && [info[@"headerHeight"] hasSuffix:@"em"]) band = band * 15 + 2;
+    if (!header && band <= 0 && ![info[@"showHeaders"] isEqual:@NO]) band = 22;
+    if (band > 0) sized[@"headerHeight"] = @(band);
+    else { [sized removeObjectForKey:@"headerHeight"]; sized[@"showHeaders"] = @NO; }
     NSDictionary *model = AXBGenericFormsListbox(layer, sized);
     NSArray<NSDictionary *> *columns = model[@"columns"], *rows = MergedRows(model[@"rows"]);
     if (!rows.count) return nil;
@@ -452,8 +526,6 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     NSString *key = ColumnKeys(columns, defined)[column];
     if (!key.length) return nil;
     CGFloat x = [columns[column][@"x"] doubleValue], width = [columns[column][@"width"] doubleValue];
-    CGFloat band = [info[@"headerHeight"] doubleValue];
-    if (band <= 0 && ![info[@"showHeaders"] isEqual:@NO]) band = 22;
     CGFloat body = NSMaxY(object) - band;
     if (band > 0 && point.y >= body)
         return @{@"identifier": AXBIdentifierAppend(table, @[@"header", key]), @"role": NSAccessibilityButtonRole, @"label": columns[column][@"header"],
@@ -524,7 +596,7 @@ static NSDictionary *OpenCell(AXBPlace place, CALayer *layer, NSDictionary *info
     if (!row) return nil;
     NSRect area = NSRectFromCGRect(editor.frame);
     CGPoint middle = CGPointMake(NSMidX(area), NSMidY(area));
-    NSMutableDictionary *cell = [CellAt(layer, info, middle, table, AXBRecordScrollTop(place.window, path), row, area) mutableCopy];
+    NSMutableDictionary *cell = [CellAt(layer, info, middle, table, AXBRecordScrollTop(place.window, path), AXBRecordHeaderHeight(place.window, path), row, area) mutableCopy];
     if (![cell[@"role"] isEqual:NSAccessibilityCellRole]) return nil;
     [cell removeObjectForKey:@"value"];
     NSString *drawn = AXBDrawnBlank(editor) ? @"" : Drawn(editor), *key = [cell[@"identifier"] lastPathComponent];
@@ -586,7 +658,7 @@ static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *ob
         if (point || open) {
             NSMutableDictionary *cell = [open mutableCopy];
             if (point && !NSPointInRect(NSPointFromCGPoint(*point), [open[@"area"] rectValue])) {
-                cell = [CellAt(layer, info, *point, identifier, AXBRecordScrollTop(place.window, path), 0, NSZeroRect) mutableCopy];
+                cell = [CellAt(layer, info, *point, identifier, AXBRecordScrollTop(place.window, path), AXBRecordHeaderHeight(place.window, path), 0, NSZeroRect) mutableCopy];
                 cell[@"at"] = [NSValue valueWithPoint:NSPointFromCGPoint(*point)];
             }
             if (cell) { [facts removeObjectForKey:@"help"]; label = cell[@"label"]; [facts addEntriesFromDictionary:cell]; facts[@"part"] = @YES; if (cell[@"area"]) area = [cell[@"area"] rectValue]; }
