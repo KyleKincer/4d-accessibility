@@ -2,6 +2,7 @@
 #import "Bridge.h"
 #import "GenericForms.h"
 #import "Activation.h"
+#include "Area.h"
 #import "Live.h"
 #include "WatchRetry.h"
 #import <Cocoa/Cocoa.h>
@@ -33,6 +34,9 @@ static NSMutableArray<id> *WatcherObservers = nil;
 static dispatch_source_t WatcherRetryTimer = nil;
 static dispatch_source_t WatcherFallbackTimer = nil;
 static NSMapTable<NSWindow *, AXBWatchedWindow *> *WatchedWindows = nil;
+static AXBAreaFirst AreaFirst;
+// Windows left to their area: opaque handles, compared and never dereferenced.
+static NSMutableSet<NSValue *> *LeftToArea = nil;
 
 static std::mutex SignalMutex;
 static bool SignalPending = false;
@@ -44,6 +48,7 @@ static void EnsureWatcherState(void) {
         WatcherLock = [NSObject new];
         WatcherObservers = [NSMutableArray new];
         WatchedWindows = [NSMapTable weakToStrongObjectsMapTable];
+        LeftToArea = [NSMutableSet new];
     });
 }
 
@@ -239,6 +244,9 @@ static void ScanUnattachedWindowsOnMain(void) {
             continue;
         }
         @synchronized(WatcherLock) {
+            // Waiting for the form's area is not an answer: keep the attempts for afterwards.
+            NSValue *handle = [NSValue valueWithPointer:(__bridge void *)window];
+            if ([LeftToArea containsObject:handle]) { Watched(window)->retry.renew(); [LeftToArea removeObject:handle]; }
             if (Watched(window)->retry.shouldAsk(now)) needsPoke = YES;
         }
     }
@@ -308,6 +316,8 @@ void AXBWatcherInitialize(NSString *structurePath) {
         WatcherStopped = NO;
         WatcherThreadStarted = NO;
         [WatchedWindows removeAllObjects];
+        [LeftToArea removeAllObjects];
+        AreaFirst.asked.clear();
     }
     if (HasWatcherComponent(structurePath)) {
         StartRelayProcessInPluginInit();
@@ -390,6 +400,8 @@ void AXBWatcherShutdown(void) {
         fallback = WatcherFallbackTimer;
         WatcherFallbackTimer = nil;
         [WatchedWindows removeAllObjects];
+        [LeftToArea removeAllObjects];
+        AreaFirst.asked.clear();
     }
     if (retry) dispatch_source_cancel(retry);
     if (fallback) dispatch_source_cancel(fallback);
@@ -422,6 +434,19 @@ NSString *AXBWatcherHandleCommand(NSString *operation, NSInteger windowID) {
         @synchronized(WatcherLock) { stopping = WatcherStopped; }
         stopping = stopping || AXBIsStopped();
         return JSONReply(@{@"ok": @YES, @"hasSession": @(AXBWindowIDHasSession(windowID)), @"stopping": @(stopping)});
+    }
+    // Asked by a form that has an area of its own.
+    if ([operation isEqualToString:@"areaFirst"]) {
+        BOOL wait = NO;
+        if (AXBAreaHosted()) {
+            sLONG_PTR native = PA_GetWindowPtr(reinterpret_cast<PA_WindowRef>(static_cast<intptr_t>(windowID)));
+            if (PA_GetLastError() != eER_NoErr) native = 0;
+            @synchronized(WatcherLock) {
+                wait = native && AreaFirst.wait(windowID, NSProcessInfo.processInfo.systemUptime);
+                if (wait) [LeftToArea addObject:[NSValue valueWithPointer:reinterpret_cast<void *>(native)]];
+            }
+        }
+        return JSONReply(@{@"ok": @YES, @"wait": @(wait)});
     }
     if ([operation isEqualToString:@"status"]) {
         BOOL active = NO, enabled = NO, stopping = NO;

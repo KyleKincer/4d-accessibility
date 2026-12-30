@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #include "Area.h"
 #import "Activation.h"
+#include <atomic>
 #include <vector>
 
 @interface AXBAreaLifetime : NSObject
@@ -15,6 +16,7 @@
 // and reenter DeinitArea, so no callback holds a raw lifetime pointer.
 static NSMutableDictionary<NSNumber *, AXBAreaLifetime *> *areas;
 static uintptr_t nextArea;
+static std::atomic<bool> hosted{false};
 static NSMutableSet<NSNumber *> *ownCycles;
 static NSObject *ownCyclesLock;
 
@@ -54,6 +56,7 @@ static void NotifyHost(AXBAreaLifetime *area, NSString *operation) {
     PA_Unichar name[] = {'A', 'X', 'B', '_', 'A', 'r', 'e', 'a', 0};
     PA_long32 method = PA_GetMethodID(name);
     if (!method || PA_GetLastError() != eER_NoErr) return;
+    hosted = true;
     PA_Variable arguments[3];
     for (auto &argument : arguments) argument = PA_CreateVariable(eVK_Undefined);
     SetText(&arguments[0], operation);
@@ -131,6 +134,9 @@ void AXBArea(PA_PluginParameters parameters) {
     // controls and actions use the existing bridge implementation.
 }
 
+BOOL AXBAreaHosted(void) { return hosted; }
+
 void AXBAreaShutdown() {
+    hosted = false;
     [areas removeAllObjects];
 }

@@ -439,6 +439,12 @@ static void RetryCase(void) {
         Check(healthy.shouldAsk(t), "the next form in the window attaches at once");
         for (double s = 0.3; s < 4.8; s += 0.3) healthy.sawSession(t + s);
     }
+    // A form with an area of its own: the area goes first, then the watcher may start it.
+    AXBAreaFirst area;
+    Check(area.wait(1, 10) && area.wait(1, 10.6), "the watcher leaves a form to its area at first");
+    Check(!area.wait(1, 11.1) && !area.wait(1, 11.4), "but not once the area has had its chance");
+    Check(area.wait(2, 11.4), "each window has its own head start");
+    Check(area.wait(1, 30), "a later form in the same window has one too");
 #else
     Fail("the watcher has no retry limit for a failing form");
 #endif
