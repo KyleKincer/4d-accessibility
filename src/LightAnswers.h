@@ -27,3 +27,5 @@ id AXBLightElementAtPoint(NSPoint point);
 id AXBLightFocusedElement(void);
 // Test support: load the index now, on this thread.
 void AXBLightLoadIndexForTesting(void);
+// Test support: run on the loading thread once a load has read which forms there are.
+void AXBLightDuringLoadForTesting(dispatch_block_t block);

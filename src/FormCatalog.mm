@@ -1,4 +1,5 @@
 #import "FormCatalog.h"
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <dlfcn.h>
@@ -597,7 +598,11 @@ static NSString *ResolvePOSIXStructurePath(NSString *projectFile) {
     return path;
 }
 
+// Raised with the lock held, before the project changes: whoever reads the same number before and
+// after several reads made them all of one project.
+static std::atomic<uint64_t> Generation{1};
 static void ConfigureProject(NSString *structurePath) {
+    ++Generation;
     ClearCache();
     State = CatalogState{};
     NSString *resolved = ResolvePOSIXStructurePath(structurePath);
@@ -663,10 +668,13 @@ void AXBFormCatalogInitialize(NSString *structurePath) {
 void AXBFormCatalogShutdown(void) {
     EnsureLock();
     @synchronized(CatalogLock) {
+        ++Generation;
         ClearCache();
         State = CatalogState{};
     }
 }
+
+uint64_t AXBFormCatalogGeneration(void) { return Generation; }
 
 NSArray<NSString *> *AXBFormCatalogKeys(void) {
     EnsureLock();

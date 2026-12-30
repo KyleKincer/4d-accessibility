@@ -9,6 +9,7 @@
 #import "MessageDialogs.h"
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <objc/runtime.h>
 #include <unordered_map>
 #include <vector>
@@ -16,14 +17,16 @@
 // Everything below runs on the main thread, except the index's loading.
 
 static BOOL Enabled;
-static std::atomic<int> IndexState{0}; // 0 not loaded, 1 loading, 2 ready.
+// The catalog's generation the index was read for, 0 without one, and the last one a load was
+// started for: each project's forms are read once.
+static uint64_t IndexOf, Started;
 
 // MARK: The index of the project's forms
 
 // Which forms hold each object name: enough to tell which form a window draws. The definitions
 // themselves are read again when a form is first matched, so the index stays small.
 struct AXBIndexEntry { uint64_t name; uint32_t form; };
-static std::vector<AXBIndexEntry> Index; // Sorted by name; read only once IndexState is 2.
+static std::vector<AXBIndexEntry> Index; // Sorted by name.
 static NSArray<NSString *> *IndexKeys;
 static NSCache<NSString *, NSDictionary *> *Definitions;
 static NSMutableDictionary<NSString *, NSDictionary *> *Matches; // By the names a form draws.
@@ -34,9 +37,14 @@ static uint64_t NameHash(NSString *name) {
     return hash;
 }
 
-static void BuildIndex(void) {
-    NSArray<NSString *> *keys = AXBFormCatalogKeys();
-    std::vector<AXBIndexEntry> index;
+struct AXBIndex { std::vector<AXBIndexEntry> entries; NSArray<NSString *> *keys; };
+static dispatch_block_t DuringLoad; // Test support.
+
+static std::shared_ptr<AXBIndex> BuildIndex(void) {
+    auto built = std::make_shared<AXBIndex>();
+    NSArray<NSString *> *keys = built->keys = AXBFormCatalogKeys();
+    if (dispatch_block_t during = DuringLoad) during();
+    std::vector<AXBIndexEntry> &index = built->entries;
     for (NSUInteger i = 0; i < keys.count; i++) @autoreleasepool {
         NSArray *pages = AXBFormCatalogDefinition(keys[i])[@"pages"];
         if (![pages isKindOfClass:NSArray.class]) continue;
@@ -49,15 +57,38 @@ static void BuildIndex(void) {
     std::sort(index.begin(), index.end(), [](const AXBIndexEntry &a, const AXBIndexEntry &b) { return a.name != b.name ? a.name < b.name : a.form < b.form; });
     index.erase(std::unique(index.begin(), index.end(), [](const AXBIndexEntry &a, const AXBIndexEntry &b) { return a.name == b.name && a.form == b.form; }), index.end());
     index.shrink_to_fit();
-    Index = std::move(index);
-    IndexKeys = keys;
-    IndexState = 2;
+    return built;
 }
 
+static void DropIndex(void) {
+    IndexOf = 0;
+    Index = {}; IndexKeys = nil; Definitions = nil; Matches = nil;
+}
+
+// Keeps what a load read, unless the project it was read for has closed since. Reading takes the
+// catalog's lock for each form, so a load can meet two projects: then its generation is past too.
+static void KeepIndex(std::shared_ptr<AXBIndex> built, uint64_t project) {
+    if (Started != project || AXBFormCatalogGeneration() != project) return;
+    DropIndex();
+    Index = std::move(built->entries);
+    IndexKeys = built->keys;
+    IndexOf = project;
+}
+
+// Whether the index is of the project that is open now.
+static BOOL IndexCurrent(void) { return IndexOf == AXBFormCatalogGeneration(); }
+
 static BOOL IndexReady(void) {
-    int none = 0;
-    if (IndexState.compare_exchange_strong(none, 1)) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ BuildIndex(); });
-    return IndexState == 2;
+    if (IndexCurrent()) return YES;
+    uint64_t project = AXBFormCatalogGeneration();
+    if (IndexOf) DropIndex();
+    if (Started == project) return NO;
+    Started = project;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        std::shared_ptr<AXBIndex> built = BuildIndex();
+        AXBRunOnMain(^{ KeepIndex(built, project); });
+    });
+    return NO;
 }
 
 // A form as the answers use it: the name the bridge publishes it under, and its objects.
@@ -863,8 +894,9 @@ static NSArray<NSString *> *FocusedPath(AXBPlace place) {
 
 static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *path, NSValue *part) {
     AXBPlace place;
-    if (IndexState != 2 || !PlaceOf([NSApp windowWithWindowNumber:windowNumber], &place)) return nil;
-    return DescribeIn(place, path, place.window.isKeyWindow && [FocusedPath(place) isEqual:path], part);
+    if (!IndexCurrent() || !PlaceOf([NSApp windowWithWindowNumber:windowNumber], &place)) return nil;
+    NSDictionary *facts = DescribeIn(place, path, place.window.isKeyWindow && [FocusedPath(place) isEqual:path], part);
+    return IndexCurrent() ? facts : nil;
 }
 
 // A message or error window's control: with the point, the one there; without, the one Return
@@ -965,7 +997,8 @@ id AXBLightElementAtPoint(NSPoint point) {
     // A tab is a place in its object: it keeps what was there when it was asked for.
     // A click ticks a box as it gives the list the focus: what was drawn before it is known from here.
     if ([facts[@"tick"] boolValue] && Watch && !(TickWindow == window.windowNumber && [TickPath isEqual:path])) WatchTicks(place, path);
-    return facts ? ElementFor(window.windowNumber, [facts[@"part"] boolValue] && !facts[@"at"] ? nil : path, facts) : nil;
+    // Another project can open on another thread meanwhile: what was read may be of both.
+    return facts && IndexCurrent() ? ElementFor(window.windowNumber, [facts[@"part"] boolValue] && !facts[@"at"] ? nil : path, facts) : nil;
 }
 
 id AXBLightFocusedElement(void) {
@@ -979,7 +1012,7 @@ id AXBLightFocusedElement(void) {
     NSArray<NSString *> *path = FocusedPath(place);
     NSDictionary *focused = path ? DescribeIn(place, path, YES) : nil;
     // A page subform has the focus while none of its own objects does: no field is open then.
-    if (!focused || [focused[@"container"] boolValue]) return nil;
+    if (!focused || [focused[@"container"] boolValue] || !IndexCurrent()) return nil;
     return ElementFor(window.windowNumber, path, focused);
 }
 
@@ -1133,7 +1166,7 @@ static void Install(void) {
             } @catch (NSException *exception) { (void)exception; return nil; }
         });
         value = Replace(type, @selector(accessibilityAttributeValue:), ^id(id app, NSString *attribute) {
-            if (Enabled && [attribute isEqual:@"AXBLightAnswers"]) return AXBActivationIsActive() ? @2 : IndexReady() ? @1 : @0;
+            if (Enabled && [attribute isEqual:@"AXBLightAnswers"]) return AXBActivationIsActive() ? @2 : NSThread.isMainThread && IndexReady() ? @1 : @0;
             return ((id (*)(id, SEL, NSString *))value)(app, @selector(accessibilityAttributeValue:), attribute);
         });
         names = Replace(type, @selector(accessibilityAttributeNames), ^id(id app) {
@@ -1178,10 +1211,11 @@ void AXBLightShutdown(void) {
         StopWatching();
         if (CloseObserver) [NSNotificationCenter.defaultCenter removeObserver:CloseObserver];
         CloseObserver = nil;
-        Elements = nil; ElementOrder = nil; Matches = nil; Definitions = nil;
-        // Another project can open next. A load under way finishes and is replaced on the next use.
-        if (IndexState == 2) { Index.clear(); IndexKeys = nil; IndexState = 0; }
+        Elements = nil; ElementOrder = nil;
+        DropIndex();
+        Started = 0; // A load under way keeps nothing.
     }, 2);
 }
 
-void AXBLightLoadIndexForTesting(void) { IndexState = 1; BuildIndex(); }
+void AXBLightLoadIndexForTesting(void) { Started = AXBFormCatalogGeneration(); KeepIndex(BuildIndex(), Started); }
+void AXBLightDuringLoadForTesting(dispatch_block_t block) { DuringLoad = [block copy]; }
