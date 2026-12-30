@@ -31,7 +31,20 @@
 - VoiceOver was not heard to speak a character deleted in a Request window, as with 0.43.0 and 0.44.0.
 - Losing 4D Server while a list is being read was not tested. 4D 20.8 crashed in its own code in that case once, with 0.42.2.
 - 4D can abort while quitting after a compiled form with the bridge's area was open, on Apple silicon: 1 of 12 launches with 0.44.0's list change, 2 of 12 on 0.43.0. The crashed stack is in 4D's own process cleanup and holds no bridge code. The cause is not known, and starting one session does not claim to fix it.
-- 4D can abort in AppKit when an accessibility client reads a window's zoom button while windows open and close quickly. In a stress test this happened in 2 of 10 runs with 0.44.0 and 3 of 10 with 0.43.1, on different Macs, and in 0 of 10 without the bridge. No bridge code was on the crashing thread, but a part played by the bridge is not ruled out.
+- 4D can abort in AppKit when an accessibility client reads a window's zoom button while windows open and close quickly. This also happens without the bridge. No bridge code was on the crashing thread in any of these runs. Each stress run opens up to 100 dialogs on Apple silicon, and the two columns were run in turn on the same Mac:
+
+  | Compared | Runs that aborted | Fisher exact test |
+  | --- | --- | --- |
+  | 0.43.1 and no bridge | 17 of 40 (95% interval 28% to 58%) and 16 of 40 (26% to 55%) | p = 1.0 |
+  | 0.44.0 and 0.43.1 | 12 of 40 (18% to 45%) and 7 of 40 (9% to 32%) | p = 0.29 |
+  | 0.44.0 and 0.43.1, an earlier set | 6 of 20 (15% to 52%) and 2 of 20 (3% to 30%) | p = 0.24 |
+
+  None of these shows a difference, but they are too few runs to rule out a moderate one. The first row used another client and another Mac, so its rates do not compare with the others. That client never read the bridge's own elements. 0.44.1 was not part of these comparisons.
+- Under Rosetta, one client reading a whole window with a very large list (about 11,000 elements) took 27 to 43 seconds in 26 runs, over the 20 seconds the large list test allows. 0.43.1 took 29 seconds in one run on the same Mac. On Apple silicon 0.44.1 took about 15.
+- With VoiceOver, opening the editor of a cell that has just loaded can take more than one press, and the captions did not always say that it had opened. 0.43.1 does the same.
+- The error for a refused press was tested on macOS 26.6.2 only.
+
+The performance limits were met on one virtual Mac, in one attempt, with 0.43.1 timed there first. On another Mac 0.43.1 itself was over two of them, so 0.44.1 was not timed there. Compare releases on the same machine.
 
 Upgrade the plugin, component and host helpers together. Quit and reopen 4D: a running 4D keeps the old plugin.
 
