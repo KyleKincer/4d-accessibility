@@ -160,7 +160,7 @@ The earlier harness stopped reading a subtree at 5,000 elements, so 0.42.0's 137
 
 ### Lists on 4D Server's records
 
-A list box on the current or a named selection takes its rows from the database, so describing it can cost the server work. Up to 0.43.0 every description of its form read the list again, and the reads kept themselves going: each started a process, 4D made a hidden window for it and redrew parts of its own interface, the plugin counted that drawing as a change to the form, and the form was described again.
+A list box on the current or a named selection takes its rows from the database, so describing it can cost the server work. Before 0.44.0 every description of its form read the list again, and the reads kept themselves going: each started a process, 4D made a hidden window for it and redrew parts of its own interface, the plugin counted that drawing as a change to the form, and the form was described again.
 
 The last read is now kept while the rows, their order, the highlight set and the list box's drawing are unchanged. An idle list of 500 records on a local 4D Server, over three minutes on a remote client, 4D 20.8 compiled, Apple Silicon, macOS 26, median of three runs:
 
@@ -168,7 +168,7 @@ The last read is now kept while the rows, their order, the highlight set and the
 | --- | --- | --- |
 | Dormant, either version | 0 | 0 |
 | 0.43.0, active | 465 | 2,492 |
-| Values refreshed on the check, active | 0 | 53 |
+| 0.44.0's change, active, before it was combined with the others | 0 | 53 |
 
 The remaining requests all belong to the check of an unchanged form every 30 seconds, which is how an edit saved by another client is found when no accessibility client asks for the value. Each check makes 8 or 9:
 
