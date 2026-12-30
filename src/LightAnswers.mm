@@ -440,9 +440,10 @@ static NSArray<NSDictionary *> *PlacedColumns(CALayer *layer, NSRect object, CGF
         CGFloat width = [column[@"width"] doubleValue];
         [columns addObject:@{@"key": named[@"key"] ?: @"", @"tick": named[@"tick"] ?: @NO, @"textless": named[@"textless"] ?: @YES, @"x": @(x), @"width": @(width), @"header": named[@"header"] ?: @""}];
         x += width;
-        [edges addObject:@(x)];
+        [edges addObject:@(x + 1)];
     }
-    // What 4D drew has to agree. Each title stands in one column, and is not the title of another.
+    // What 4D drew has to agree, a point further in than where it counts a click. Each title stands
+    // in one column, and is not the title of another.
     NSArray<NSString *> *texts = AXBDrawnTextWithThemedForLayer(layer);
     NSDictionary<NSNumber *, NSValue *> *boxes = AXBDrawnTextThemedBoxesForLayer(layer);
     NSString *(^plain)(NSString *) = ^(NSString *text) { return [text stringByReplacingOccurrencesOfString:@" " withString:@""]; };
@@ -450,11 +451,11 @@ static NSArray<NSDictionary *> *PlacedColumns(CALayer *layer, NSRect object, CGF
         NSRect box = boxes[index].rectValue;
         NSDictionary *holder = nil;
         for (NSDictionary *column in columns) {
-            CGFloat start = [column[@"x"] doubleValue];
+            CGFloat start = [column[@"x"] doubleValue] + 1;
             if (NSMidX(box) >= start && NSMidX(box) < start + [column[@"width"] doubleValue]) holder = column;
         }
         if (!holder || index.unsignedIntegerValue >= texts.count) return nil;
-        CGFloat start = [holder[@"x"] doubleValue];
+        CGFloat start = [holder[@"x"] doubleValue] + 1;
         if (NSMinX(box) < start - 3 || NSMaxX(box) > start + [holder[@"width"] doubleValue] + 3) return nil;
         NSString *title = plain(texts[index.unsignedIntegerValue]);
         if ([title isEqual:plain(holder[@"header"])]) continue;
@@ -462,7 +463,7 @@ static NSArray<NSDictionary *> *PlacedColumns(CALayer *layer, NSRect object, CGF
     }
     // Each line is at the edge of one, unless it is a stroke of a title's letters.
     for (NSNumber *line in band > 0 ? AXBGenericFormsColumnLines(layer, object, band) : @[]) {
-        BOOL edge = line.doubleValue > x - 2 || line.doubleValue > NSMaxX(object) - 20;
+        BOOL edge = line.doubleValue > x - 1 || line.doubleValue > NSMaxX(object) - 20;
         for (NSNumber *at in edges) edge |= fabs(at.doubleValue - line.doubleValue) <= 3;
         for (NSValue *box in boxes.allValues) edge |= line.doubleValue > NSMinX(box.rectValue) && line.doubleValue < NSMaxX(box.rectValue);
         if (!edge) return nil;
