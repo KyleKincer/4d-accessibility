@@ -1,4 +1,5 @@
 #import "Activation.h"
+#import "Live.h"
 #include <atomic>
 #include <os/lock.h>
 #include <stdlib.h>
@@ -82,7 +83,9 @@ static void Activate(NSString *reason, BOOL now) {
 @end
 
 static void Guard(NSWindow *window) {
-    if (Active || ![window isKindOfClass:NSWindow.class] || !window.contentView || [Sentinels objectForKey:window]) return;
+    if (Active) return;
+    window = AXBLive(window);
+    if ( ![window isKindOfClass:NSWindow.class] || !window.contentView || [Sentinels objectForKey:window]) return;
     AXBWakeSentinel *sentinel = [[AXBWakeSentinel alloc] initWithFrame:window.contentView.bounds];
     sentinel.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [window.contentView addSubview:sentinel];

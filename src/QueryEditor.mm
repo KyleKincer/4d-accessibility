@@ -1,6 +1,7 @@
 #import "QueryEditor.h"
 #import "InternalForms.h"
 #import "DrawnText.h"
+#import "Live.h"
 
 // 4D draws each object into a layer larger than the object by a margin that depends on
 // its kind; clicks and frames use the object itself.
@@ -170,6 +171,7 @@ static void RemoveOverlay(NSWindow *window, AXBInternalFormOverlay *overlay) {
 }
 
 BOOL AXBQueryEditorRefreshWindow(NSWindow *window) {
+    window = AXBLive(window);
     if (!window || !Overlays) return NO;
     AXBInternalFormOverlay *overlay = [Overlays objectForKey:window];
     NSView *view = AXBInternalFormView(window);

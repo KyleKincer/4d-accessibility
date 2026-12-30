@@ -2,6 +2,7 @@
 #import "Bridge.h"
 #import "GenericForms.h"
 #import "Activation.h"
+#import "Live.h"
 #import <Cocoa/Cocoa.h>
 #include "4DPluginAPI.h"
 #include <dlfcn.h>
@@ -191,6 +192,7 @@ static BOOL IsCandidateWindow(NSWindow *window) {
 }
 
 static void NoteWindowEvent(NSWindow *window, BOOL resetCount) {
+    window = AXBLive(window);
     if (!IsCandidateWindow(window)) return;
     if (AXBWindowHasSession((__bridge void *)window)) return;
     BOOL shouldPoke = NO;
@@ -208,7 +210,8 @@ static void NoteWindowEvent(NSWindow *window, BOOL resetCount) {
 
 static void ScanUnattachedWindowsOnMain(void) {
     BOOL needsPoke = NO;
-    for (NSWindow *window in NSApp.windows) {
+    for (NSWindow *candidate in NSApp.windows) {
+        NSWindow *window = AXBLive(candidate);
         if (!IsCandidateWindow(window)) continue;
         if (AXBWindowHasSession((__bridge void *)window)) {
             @synchronized(WatcherLock) { [WindowProbeCounts removeObjectForKey:window]; }

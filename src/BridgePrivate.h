@@ -32,6 +32,9 @@ BOOL AXBAttributeIsSettable(id<NSAccessibility> element, NSString *attribute);
 @interface AXBWindowView : NSView
 @property(nonatomic, strong) AXBNativeRoot *nativeRoot;
 @property(nonatomic, readonly) NSView *rootContainer;
+// The window, unless it is already being deallocated (see Live.h). Use it for a window that is
+// kept weakly, returned to accessibility or posted about.
+@property(nonatomic, readonly) NSWindow *liveWindow;
 @property(nonatomic, strong) AXBSession *session;
 @property(nonatomic, strong) AXBWindowElement *element;
 @property(nonatomic, strong) NSArray<AXBNode *> *nodes;

@@ -2,6 +2,7 @@
 #import "InternalForms.h"
 #import "DrawnText.h"
 #import "Activation.h"
+#import "Live.h"
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <objc/message.h>
@@ -832,6 +833,7 @@ static void RemoveOverlay(NSWindow *window, AXBInternalFormOverlay *overlay) {
 }
 
 BOOL AXBGenericFormsRefreshWindow(NSWindow *window) {
+    window = AXBLive(window);
     if (!window || !Overlays || !Forms) return NO;
     AXBInternalFormOverlay *overlay = [Overlays objectForKey:window];
     if (GenericFormsSuppressed) { RemoveOverlay(window, overlay); return NO; }

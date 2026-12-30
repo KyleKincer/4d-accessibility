@@ -1,5 +1,6 @@
 #import "NativeLayout.h"
 #import "Activation.h"
+#import "Live.h"
 #import <objc/runtime.h>
 #include <cmath>
 #include <atomic>
@@ -65,6 +66,8 @@ static NSMutableArray *DrawingStack(void) {
     return stack;
 }
 static void QueuePaint(NSView *view, NSDictionary *layout, NSUInteger epoch) {
+    view = AXBLive(view);
+    if (!view) return;
     AXBTabPaint *paint = [AXBTabPaint new];
     paint.view = view; paint.epoch = epoch; paint.layout = layout;
     // Retain no canvas, cell or window. Bound drawing before registration too.
@@ -91,7 +94,10 @@ static void DrainPaints(void) {
     if (!layoutOwners) layoutOwners = [NSMapTable weakToStrongObjectsMapTable];
     if (!paintViews) paintViews = [NSMapTable weakToWeakObjectsMapTable];
     for (AXBTabPaint *paint in paints) {
-        NSWindow *window = paint.view.window;
+        // Another window than the one being described: a paint can outlive its window's last
+        // reference, since 4D draws and releases windows on its own threads.
+        NSView *view = paint.view;
+        NSWindow *window = AXBLive(view.window);
         if (!window || paint.epoch != epoch) continue;
         NSMutableArray *windowLayouts = [layouts objectForKey:window];
         if (!windowLayouts) { windowLayouts = [NSMutableArray new]; [layouts setObject:windowLayouts forKey:window]; }
@@ -107,7 +113,7 @@ static void DrainPaints(void) {
             [windowLayouts removeObjectAtIndex:eviction];
         }
         [windowLayouts addObject:layout];
-        [paintViews setObject:paint.view forKey:layout];
+        [paintViews setObject:view forKey:layout];
     }
 }
 
@@ -213,7 +219,9 @@ void AXBLayoutInitialize(void) {
 }
 
 void AXBLayoutObserve(NSWindow *window) {
-    if (!NSThread.isMainThread || !window) return;
+    if (!NSThread.isMainThread) return;
+    window = AXBLive(window);
+    if (!window) return;
     DrainPaints();
     if (!layouts) layouts = [NSMapTable weakToStrongObjectsMapTable];
     if (!observedWindows) observedWindows = [NSHashTable weakObjectsHashTable];
@@ -257,7 +265,7 @@ NSString *AXBReadNativeLayout(void *nativeWindow, NSString *request) {
     if (!NSThread.isMainThread) return JSON(@{@"ok": @NO, @"error": @"notMainThread"});
     DrainPaints();
     NSWindow *window = nil;
-    for (NSWindow *candidate in NSApp.windows) if ((__bridge void *)candidate == nativeWindow) { window = candidate; break; }
+    for (NSWindow *candidate in NSApp.windows) if ((__bridge void *)candidate == nativeWindow) { window = AXBLive(candidate); break; }
     NSArray *candidates = [layouts objectForKey:window];
     if (!window || !candidates || ![observedWindows containsObject:window]) return JSON(@{@"ok": @NO, @"error": @"inactiveLayoutWindow"});
     NSDictionary *input = [NSJSONSerialization JSONObjectWithData:[request dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];

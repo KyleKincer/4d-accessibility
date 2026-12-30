@@ -3,6 +3,7 @@
 #import "InternalTable.h"
 #import "BridgePrivate.h"
 #import "Bridge.h"
+#import "Live.h"
 #include <initializer_list>
 #include <vector>
 #include <dlfcn.h>
@@ -413,14 +414,14 @@ static void PostKey(NSWindow *window, NSString *characters, NSEventModifierFlags
 }
 - (BOOL)clickElement:(AXBInternalFormElement *)element {
     if (!AXBActionsAllowed()) return NO;
-    NSWindow *window = self.formView.window;
+    NSWindow *window = AXBLive(self.formView.window);
     if (!window || !element.layer || element.layer.hidden || !window.isVisible) return NO;
     __weak AXBInternalFormOverlay *weakSelf = self;
     __weak AXBInternalFormElement *weakElement = element;
     [self whenSettled:^{
         AXBInternalFormOverlay *strongSelf = weakSelf;
         AXBInternalFormElement *target = weakElement;
-        NSWindow *current = strongSelf.formView.window;
+        NSWindow *current = AXBLive(strongSelf.formView.window);
         if (!strongSelf || !target.layer || target.layer.hidden || !current.isVisible) return;
         CALayer *press = target.pressLayer;
         NSRect frame = press ? [strongSelf screenFrameForLayer:press inset:target.pressInset]
@@ -434,14 +435,14 @@ static void PostKey(NSWindow *window, NSString *characters, NSEventModifierFlags
 // the layer is still shown.
 - (BOOL)atArea:(NSRect)area inLayer:(CALayer *)layer perform:(void (^)(NSWindow *window, NSPoint point))block {
     if (!AXBActionsAllowed()) return NO;
-    NSWindow *window = self.formView.window;
+    NSWindow *window = AXBLive(self.formView.window);
     if (!window || !layer || layer.hidden || !window.isVisible) return NO;
     __weak AXBInternalFormOverlay *weakSelf = self;
     __weak CALayer *weakLayer = layer;
     [self whenSettled:^{
         AXBInternalFormOverlay *strongSelf = weakSelf;
         CALayer *target = weakLayer;
-        NSWindow *current = strongSelf.formView.window;
+        NSWindow *current = AXBLive(strongSelf.formView.window);
         if (!strongSelf || !target || target.hidden || !current.isVisible) return;
         NSRect frame = [strongSelf screenFrameForArea:area inLayer:target];
         if (NSIsEmptyRect(frame)) return;
@@ -601,7 +602,7 @@ static CALayer *ListLayer(AXBInternalFormElement *list) {
 }
 - (BOOL)focusField:(AXBInternalFormElement *)element {
     if (!AXBActionsAllowed()) return NO;
-    NSWindow *window = self.formView.window;
+    NSWindow *window = AXBLive(self.formView.window);
     if (!window.isVisible || !window.isKeyWindow || !element.layer) return NO;
     __weak NSWindow *weakWindow = window;
     __weak AXBInternalFormElement *weakElement = element;
@@ -617,7 +618,7 @@ static CALayer *ListLayer(AXBInternalFormElement *list) {
 }
 - (BOOL)replaceText:(NSString *)text inElement:(AXBInternalFormElement *)element {
     if (!AXBActionsAllowed()) return NO;
-    NSWindow *window = self.formView.window;
+    NSWindow *window = AXBLive(self.formView.window);
     if (!window.isVisible || !window.isKeyWindow || !element.layer) return NO;
     // Type each character as an ordinary key event so 4D's own editor applies it.
     // Line breaks would end entry.
@@ -758,8 +759,9 @@ static CALayer *ListLayer(AXBInternalFormElement *list) {
     // The window's layout changes when its own objects do; a list's lines change within the list.
     BOOL windowChanged = ![[self topLevelKeys:order] isEqual:before];
     if (![order isEqual:self.order]) { self.order = order; changed = YES; }
-    if (windowChanged) NSAccessibilityPostNotification(view.window, NSAccessibilityLayoutChangedNotification);
-    else if (changed)
+    NSWindow *window = windowChanged ? AXBLive(view.window) : nil;
+    if (window) NSAccessibilityPostNotification(window, NSAccessibilityLayoutChangedNotification);
+    else if (changed && !windowChanged)
         // A list's lines change when one expands, collapses or scrolls. VoiceOver stays on its line as
         // it expands; after a page's scroll, the list's layout changes, so VoiceOver returns to the
         // list and reads the new page from its top rather than from where its line was.
