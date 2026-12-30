@@ -8,6 +8,10 @@
 #import "NativeLayout.h"
 #import "Activation.h"
 #import "MessageDialogs.h"
+#import <QuartzCore/QuartzCore.h>
+#if __has_include("LightAnswers.h")
+#import "LightAnswers.h"
+#endif
 #import <objc/runtime.h>
 
 static void Fail(const char *message) { fprintf(stderr, "FAIL: %s\n", message); exit(1); }
@@ -21,7 +25,10 @@ static void Pump(NSTimeInterval seconds = 0.05) {
 @interface DyingWindow : NSWindow
 @property(nonatomic, copy) void (^whileDying)(NSWindow *window);
 @end
+// The window the application says has the keyboard, dying or not.
+static __unsafe_unretained NSWindow *KeyWindow;
 @implementation DyingWindow
+- (BOOL)isVisible { return KeyWindow == self || super.isVisible; }
 - (void)dealloc {
     void (^block)(NSWindow *) = _whileDying;
     _whileDying = nil;
@@ -171,6 +178,35 @@ static void SentinelCase(void) {
     Dying(^(NSWindow *window) { [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidUpdateNotification object:window]; });
 }
 
+#if __has_include("LightAnswers.h")
+// Dormant, a client asks what has the focus while 4D lets go of the window that had it.
+static void LightCase(void) {
+    method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(keyWindow)), imp_implementationWithBlock(^NSWindow *(id app) { (void)app; return KeyWindow; }));
+    Dying(^(NSWindow *window) {
+        KeyWindow = window;
+        @autoreleasepool { Check(AXBLightFocusedElement() == nil, "a dying window is not described"); }
+        KeyWindow = nil;
+    }, ^(DyingWindow *window) {
+        NSView *view = [[NSView alloc] initWithFrame:window.contentView.bounds];
+        view.wantsLayer = YES;
+        [window.contentView addSubview:view];
+        CALayer *form = [CALayer layer];
+        form.name = @"formContext"; form.frame = view.layer.bounds;
+        [view.layer addSublayer:form];
+        for (NSString *name in @[@"main", @"ok"]) {
+            CALayer *layer = [CALayer layer];
+            layer.name = name; layer.frame = NSMakeRect(20, 20, 80, 24);
+            [form addSublayer:layer];
+        }
+        KeyWindow = window;
+        Check([[AXBLightFocusedElement() accessibilityIdentifier] isEqual:@"axb/message/ok"], "the window is described while it is open");
+        KeyWindow = nil;
+    });
+}
+#else
+static void LightCase(void) { Fail("no light answers"); }
+#endif
+
 // Dialogs opened, drawn and closed beside a window that stays open, as in production: each last
 // reference goes on another thread, at a random moment around the main thread's queued refreshes.
 // Nothing here calls the bridge's refresh; its own main-queue blocks meet the dying windows.
@@ -223,6 +259,7 @@ int main(int argc, const char *argv[]) {
         [NSApp finishLaunching];
         AXBInitialize(); Pump();
         if ([name isEqual:@"sentinel"]) SentinelCase();
+        else if ([name isEqual:@"light"]) LightCase();
         else {
             AXBActivationSetActiveForTesting(YES); Pump();
             if ([name isEqual:@"paint"]) PaintCase();
@@ -230,7 +267,7 @@ int main(int argc, const char *argv[]) {
             else if ([name isEqual:@"observe"]) ObserveCase();
             else if ([name isEqual:@"refresh"]) RefreshCase();
             else if ([name isEqual:@"churn"]) ChurnCase(argc > 2 ? atoi(argv[2]) : 40);
-            else Fail("usage: DyingWindowTests paint|offmain|observe|refresh|sentinel|churn [ROUNDS]");
+            else Fail("usage: DyingWindowTests paint|offmain|observe|refresh|sentinel|light|churn [ROUNDS]");
         }
         AXBShutdown(); Pump();
         printf("PASS: %s\n", name.UTF8String);

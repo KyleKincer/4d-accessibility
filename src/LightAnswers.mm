@@ -6,6 +6,7 @@
 #import "GenericForms.h"
 #import "Identifiers.h"
 #import "InternalForms.h"
+#import "Live.h"
 #import "MessageDialogs.h"
 #include <algorithm>
 #include <atomic>
@@ -695,11 +696,12 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     return cell;
 }
 
-typedef struct { __unsafe_unretained NSWindow *window; __unsafe_unretained NSView *view; __unsafe_unretained CALayer *form; } AXBPlace;
+// Holds the window while it is used: 4D can let go of it on another thread meanwhile.
+struct AXBPlace { NSWindow *window; __unsafe_unretained NSView *view; __unsafe_unretained CALayer *form; };
 
 // The cell of a list box that is open for typing: 4D edits it in a layer of its own over the row.
 // Its value is the editor's text, and is left out where that cannot be told from a password.
-static NSDictionary *OpenCell(AXBPlace place, CALayer *layer, NSDictionary *info, NSArray<NSString *> *path, NSString *table) {
+static NSDictionary *OpenCell(const AXBPlace &place, CALayer *layer, NSDictionary *info, NSArray<NSString *> *path, NSString *table) {
     CALayer *editor = AXBInternalFormChild(layer, @"VStyledTextEditView");
     NSInteger row = editor && !editor.hidden ? AXBRecordOpenRow(place.window, path) : 0;
     if (!row) return nil;
@@ -722,7 +724,7 @@ static NSDictionary *OpenCell(AXBPlace place, CALayer *layer, NSDictionary *info
     return cell;
 }
 
-static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *objects, CALayer *layer, NSArray<NSString *> *path, NSString *base, const CGPoint *point, BOOL focused) {
+static NSDictionary *Describe(const AXBPlace &place, CALayer *context, NSDictionary *objects, CALayer *layer, NSArray<NSString *> *path, NSString *base, const CGPoint *point, BOOL focused) {
     NSDictionary *info = objects[layer.name] ?: @{};
     NSString *type = info[@"type"] ?: @"";
     NSString *identifier = AXBIdentifierAppend(base, @[info[@"automationKey"] ?: layer.name]);
@@ -818,7 +820,7 @@ static BOOL Decoration(NSDictionary *info) { return !info[@"type"] || [@[@"recta
 
 // The control a click at the point reaches: the frontmost that takes clicks, else the frontmost
 // text or picture. Nil over an empty background.
-static NSDictionary *HitIn(AXBPlace place, CALayer *context, NSDictionary *objects, NSString *base, NSArray<NSString *> *path, CGPoint point, NSUInteger depth, NSArray<NSString *> **found) {
+static NSDictionary *HitIn(const AXBPlace &place, CALayer *context, NSDictionary *objects, NSString *base, NSArray<NSString *> *path, CGPoint point, NSUInteger depth, NSArray<NSString *> **found) {
     NSDictionary *passive = nil;
     NSArray<NSString *> *passivePath = nil;
     for (CALayer *layer in context.sublayers.reverseObjectEnumerator) {
@@ -861,8 +863,9 @@ static void FindNamed(CALayer *context, NSString *name, NSArray<NSString *> *pat
     }
 }
 
-// The form a window draws, unless the window is closing.
+// The form a window draws, unless the window is closing or being deallocated.
 static BOOL PlaceOf(NSWindow *window, AXBPlace *place) {
+    window = AXBLive(window);
     if (!window || !window.isVisible || [Closing containsIndex:(NSUInteger)MAX(window.windowNumber, 0)]) return NO;
     NSView *view = AXBIntegratedFormView(window);
     CALayer *form = view ? AXBInternalFormContext(view) : nil;
@@ -872,7 +875,7 @@ static BOOL PlaceOf(NSWindow *window, AXBPlace *place) {
 }
 
 // The object at the end of a path of layer names, as it is now.
-static NSDictionary *DescribeIn(AXBPlace place, NSArray<NSString *> *path, BOOL focused, NSValue *part = nil) {
+static NSDictionary *DescribeIn(const AXBPlace &place, NSArray<NSString *> *path, BOOL focused, NSValue *part = nil) {
     CALayer *context = place.form;
     NSDictionary *form = MatchContext(context);
     if (!form) return nil;
@@ -893,7 +896,7 @@ static NSDictionary *DescribeIn(AXBPlace place, NSArray<NSString *> *path, BOOL 
     return nil;
 }
 
-static NSArray<NSString *> *FocusedPath(AXBPlace place) {
+static NSArray<NSString *> *FocusedPath(const AXBPlace &place) {
     NSString *name = AXBGenericFormsFocusedObject(place.window, place.form);
     if (!name) return nil;
     NSMutableArray<NSArray<NSString *> *> *found = [NSMutableArray new];
@@ -924,7 +927,7 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 
 // A message or error window's control: with the point, the one there; without, the one Return
 // presses, or the Request field. Each button and the field carry the message as their help.
-static NSDictionary *MessageFacts(AXBPlace place, const NSPoint *point, BOOL *message) {
+static NSDictionary *MessageFacts(const AXBPlace &place, const NSPoint *point, BOOL *message) {
     NSString *prefix = nil, *text = nil;
     NSArray<NSDictionary *> *entries = AXBMessagesDescribe(place.form, &prefix, &text);
     *message = entries != nil;
@@ -980,7 +983,7 @@ static NSArray<NSString *> *TickTexts;
 static NSArray<NSValue *> *TickOrigins;
 static CFRunLoopTimerRef Watch; // Runs only while a client observes the application.
 
-static CALayer *LayerAt(AXBPlace place, NSArray<NSString *> *path) {
+static CALayer *LayerAt(const AXBPlace &place, NSArray<NSString *> *path) {
     CALayer *context = place.form, *layer = nil;
     for (NSString *name in path) {
         layer = context ? AXBInternalFormChild(context, name) : nil;
@@ -989,7 +992,7 @@ static CALayer *LayerAt(AXBPlace place, NSArray<NSString *> *path) {
     return layer;
 }
 
-static void WatchTicks(AXBPlace place, NSArray<NSString *> *path) {
+static void WatchTicks(const AXBPlace &place, NSArray<NSString *> *path) {
     TickWindow = place.window.windowNumber; TickPath = path;
     CALayer *layer = LayerAt(place, path);
     Ticks = AXBDrawnTicksForLayer(layer); TickScroll = AXBRecordScrollTop(place.window, path);
@@ -1184,6 +1187,7 @@ static void Install(void) {
                 NSWindow *front = WindowAt(point);
                 if (front) {
                     if ([front isKindOfClass:forms]) return nil;
+                    front = AXBLive(front); // AppKit keeps the windows it describes weakly.
                     id answer = [front accessibilityHitTest:point];
                     return answer == front ? nil : Native(answer, front);
                 }
@@ -1201,6 +1205,7 @@ static void Install(void) {
                 id light = AXBLightFocusedElement();
                 if (light) return light;
                 NSWindow *window = NSApp.keyWindow;
+                if (window && !AXBLive(window)) return nil;
                 return [window isKindOfClass:NSClassFromString(@"V4DNSWindow")] ? nil : Native(original(), window);
             } @catch (...) { return nil; }
         });
