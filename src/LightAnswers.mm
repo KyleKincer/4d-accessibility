@@ -793,6 +793,9 @@ static NSArray<NSString *> *TickPath;
 static NSInteger TickWindow;
 static NSArray<NSDictionary *> *Ticks;
 static NSNumber *TickScroll;
+// The texts 4D drew with them, and where: a row that shows another text is another row.
+static NSArray<NSString *> *TickTexts;
+static NSArray<NSValue *> *TickOrigins;
 static CFRunLoopTimerRef Watch; // Runs only while a client observes the application.
 
 static CALayer *LayerAt(AXBPlace place, NSArray<NSString *> *path) {
@@ -806,7 +809,17 @@ static CALayer *LayerAt(AXBPlace place, NSArray<NSString *> *path) {
 
 static void WatchTicks(AXBPlace place, NSArray<NSString *> *path) {
     TickWindow = place.window.windowNumber; TickPath = path;
-    Ticks = AXBDrawnTicksForLayer(LayerAt(place, path)); TickScroll = AXBRecordScrollTop(place.window, path);
+    CALayer *layer = LayerAt(place, path);
+    Ticks = AXBDrawnTicksForLayer(layer); TickScroll = AXBRecordScrollTop(place.window, path);
+    TickTexts = AXBDrawnTextWithThemedForLayer(layer); TickOrigins = AXBDrawnTextOriginsWithThemedForLayer(layer);
+}
+
+// The texts drawn beside a tick box, in its row.
+static NSArray<NSString *> *RowTexts(NSRect box, NSArray<NSString *> *texts, NSArray<NSValue *> *origins) {
+    NSMutableArray *row = [NSMutableArray new];
+    for (NSUInteger i = 0; i < texts.count && i < origins.count; i++)
+        if (origins[i].pointValue.y >= NSMinY(box) - 1 && origins[i].pointValue.y <= NSMaxY(box) + 1) [row addObject:texts[i]];
+    return row;
 }
 
 id AXBLightElementAtPoint(NSPoint point) {
@@ -852,7 +865,7 @@ static AXBLightElement *LastFocus;
 static id LastValue;
 static BOOL FocusUnwanted;
 static void StopWatching(void) {
-    TickPath = nil; Ticks = nil; TickScroll = nil;
+    TickPath = nil; Ticks = nil; TickScroll = nil; TickTexts = nil; TickOrigins = nil;
     if (Watch) { CFRunLoopTimerInvalidate(Watch); CFRelease(Watch); Watch = NULL; }
     LastFocus = nil; LastValue = nil; FocusUnwanted = NO;
 }
@@ -871,15 +884,21 @@ static void CheckTicks(void) {
     NSArray<NSDictionary *> *before = Ticks, *now = AXBDrawnTicksForLayer(LayerAt(place, TickPath));
     if (now == before) return;
     NSNumber *scroll = TickScroll;
-    NSArray<NSString *> *path = TickPath;
+    NSArray<NSString *> *path = TickPath, *texts = TickTexts;
+    NSArray<NSValue *> *origins = TickOrigins;
     WatchTicks(place, path);
     if (!before || before.count != now.count || !(scroll == TickScroll || [scroll isEqual:TickScroll])) return;
     NSMutableArray<NSDictionary *> *changed = [NSMutableArray new];
     for (NSUInteger i = 0; i < now.count; i++) {
         if (![now[i][@"area"] isEqual:before[i][@"area"]]) return;
-        if (![now[i][@"state"] isEqual:before[i][@"state"]]) [changed addObject:now[i]];
+        if ([now[i][@"state"] isEqual:before[i][@"state"]]) continue;
+        // Other rows in the same places, such as after a sort, were not ticked.
+        NSRect box = [now[i][@"area"] rectValue];
+        NSArray *was = RowTexts(box, texts, origins);
+        if (!was.count || ![was isEqual:RowTexts(box, TickTexts, TickOrigins)]) return;
+        [changed addObject:now[i]];
     }
-    // Many at once are other rows in the same places, such as after a sort, not ticks.
+    // Nor were many at once by a click or a key.
     if (changed.count > 3) return;
     CGFloat height = NSHeight(LayerAt(place, path).bounds);
     for (NSDictionary *tick in changed) {
