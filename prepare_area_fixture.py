@@ -338,7 +338,8 @@ AreaPreparation.invalidForm:=$invalid.error="invalidAreaForm"
             f'$options.plugins:=Folder({literal(FIXTURE / "Plugins")})\n' +
             ('$options.components:=New collection\n' if args.no_component else f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n') +
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
-    passed = result.get("success") is True and not result.get("errors")
+    # A warning, such as a host method overriding the component's of the same name, does not fail it.
+    passed = result.get("success") is True and not [e for e in result.get("errors") or [] if e.get("isError", True)]
     (BUILD / "area-compile-report.json").write_text(json.dumps({"passed": passed, "compiler": result, "sources_sha256": hashes, "native_sha256": sha(BUILD / "AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge"), "component_sha256": sha(PACKAGE / "AccessibilityBridge.4DZ"), "baseline": args.no_area, "manual": args.manual, "inherited": args.inherited, "configuration": args.configuration, "noComponent": args.no_component, "noPlugin": args.no_plugin, "nonblocking": args.nonblocking, "generated": args.generated, "initialFocus": args.initial_focus, "rootOnlyArea": args.root_only_area, "compound": args.compound, "pointerFocus": args.pointer_focus, "earlyManualStart": args.early_manual_start, "sharedPointerGuard": args.shared_pointer_guard, "closeDuringLoad": args.close_during_load}, indent=2) + "\n")
     print("PASS" if passed else "FAIL", "area fixture compilation")
     if not passed:
