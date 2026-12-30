@@ -3,8 +3,8 @@
 #DECLARE($window : Integer)
 var $previousError; $formName; $label; $cfgKey : Text
 var $table : Pointer
-var $tableNum : Integer
-var $context; $meta; $options; $storedOptions; $result; $registry : Object
+var $tableNum; $item : Integer
+var $context; $meta; $options; $storedOptions; $result; $registry; $watcher : Object
 var $configured : Variant
 ARRAY TEXT($objects; 0)
 ARRAY TEXT($methods; 0)
@@ -39,11 +39,28 @@ If (($context#Null) && ($context.active=True))
   return
  End if
 End if
+// The form's own area starts it from the host project's methods, which keep their registrations
+// apart from the component's. The plugin knows both: never replace the area's session.
+$watcher:=AXB_Host("watcher"; New object("op"; "hasWindow"; "window"; $window))
+If ($watcher.hasSession=True)
+ ON ERR CALL($previousError; ek local)
+ return
+End if
 If ((Value type(Form)#Is object) || (Form=Null))
  ON ERR CALL($previousError; ek local)
  return
 End if
 FORM GET OBJECTS($objects; Form all pages)
+For ($item; 1; Size of array($objects))
+ If (($objects{$item}="__AXB_Bridge") | (Position("__AXB_Bridge."; $objects{$item})=1))
+  $watcher:=AXB_Host("watcher"; New object("op"; "areaFirst"; "window"; $window))
+  If ($watcher.wait=True)
+   // The area is about to start. The watcher asks again, in case it does not.
+   ON ERR CALL($previousError; ek local)
+   return
+  End if
+ End if
+End for
 If (($formName="") & (Size of array($objects)=0))
  ON ERR CALL($previousError; ek local)
  return
