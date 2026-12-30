@@ -1,3 +1,40 @@
+# 0.44.1, a press on a list cell no longer depends on timing, and one session for each form
+
+**A press on a cell in an editable column always opens its editor**
+
+- `AXPress` on a cell of an editable list column opened the cell's editor if its value had loaded, and selected its row if not. Which one happened depended on timing. Now a press on an editable cell opens its editor, and a press on any other cell selects its row. Columns are editable unless the form says otherwise.
+- Before the value has loaded, the press does nothing, asks for the value, and returns `kAXErrorFailure` (-25200) to the client. Press again until it returns 0: in the tests that took about 0.6 seconds. A press in a column that is not editable works at once, as before.
+- To select a row whatever its cells allow, press the row or set the list's `AXSelectedRows`. [Actions](skills/4d-accessibility/references/AX-ACTIONS.md); [large list acceptance](test_large_auto_grids.py) and the `press` case in [test_stability.py](test_stability.py).
+
+**A form with the bridge's own area starts one session, not two**
+
+- While the bridge is active, both the form's area and the window watcher could start the same form. The second session replaced the first, and `AXB_Pulse` ran twice. The watcher now leaves an open session alone, and gives the form's area one second to start first. A form whose area never starts is still described.
+- Sessions started for each of 20 compiled dialogs that have the area:
+
+  | | Quick to load | Slow to load |
+  | --- | --- | --- |
+  | Before | 2 in 1 of 10 | 2 in 10 of 10 |
+  | Now, two runs on Apple silicon and one under Rosetta | 1 in every one | 1 in every one |
+
+- [One start acceptance](test_one_start_fixture.py).
+
+**Limits**
+
+- A refused action other than that press can still return success to the client. One case is a reveal (`AXScrollToVisible`) sent while another action is under way. macOS does not pass a refusal on, so check the result of an action, not only its return code.
+- Text written through accessibility into a field that 4D draws itself is refused above 10,000 characters.
+- An edit another client saves is not announced to this one. A client that asks for the value got the new one within 0.9 seconds in the tests. When none asks, allow about 31 seconds.
+- A light answer for an AreaList Pro area names the area only. In a list with locked columns, or for a column that code adds after the form opens, it names no column.
+- The enabled state, list columns and the row numbers of a scrolled list come from private 4D records, read only on 4D 20.8. On other versions a column is named only when the drawn columns match the form's definition.
+- Focus and value changes are looked for ten times a second: a field filled and left faster can be missed.
+- Under Rosetta, a hit-test on a very long list can take more than 10 ms. On a second, slower Mac the 95th percentile on the list of 8,746 records was 11.4 to 12.6 ms (commit `b9bbabd`).
+- While the bridge is active, a list box it describes from what 4D draws can be given a wrong column name, mainly above 2,000 rows. 0.43.0 and 0.44.0 do the same.
+- VoiceOver was not heard to speak a character deleted in a Request window, as with 0.43.0 and 0.44.0.
+- Losing 4D Server while a list is being read was not tested. 4D 20.8 crashed in its own code in that case once, with 0.42.2.
+- 4D can abort while quitting after a compiled form with the bridge's area was open, on Apple silicon: 1 of 12 launches with 0.44.0's list change, 2 of 12 on 0.43.0. The crashed stack is in 4D's own process cleanup and holds no bridge code. The cause is not known, and starting one session does not claim to fix it.
+- 4D can abort in AppKit when an accessibility client reads a window's zoom button while windows open and close quickly. In a stress test this happened in 2 of 10 runs with 0.44.0 and 3 of 10 with 0.43.1, on different Macs, and in 0 of 10 without the bridge. No bridge code was on the crashing thread, but a part played by the bridge is not ruled out.
+
+Upgrade the plugin, component and host helpers together. Quit and reopen 4D: a running 4D keeps the old plugin.
+
 # 0.44.0, unchanged database lists are not read again, light answers while dormant, and fewer hangs and exceptions
 
 Where a result names a commit, it was measured there, before these changes were combined with each other and with 0.43.1. All results are from 4D 20.8 on macOS 26.6.2.

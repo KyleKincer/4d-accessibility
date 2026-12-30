@@ -27,6 +27,7 @@ from fixture_desktop import activate_fixture, wait_for_start
 
 COLLECTION_ROWS, ARRAY_ROWS = 2000, 1500
 LIMIT_SECONDS = 2
+FAILURE = -25200  # kAXErrorFailure
 
 STARTUP = """var $data : Object
 var $window; $i : Integer
@@ -184,7 +185,21 @@ def main():
 
         # Revealing and pressing act only while 4D is the active application, as for a person.
         activate_fixture(process, project, "AXB grids")
-        # Actions are refused while 4D is not yet the key application: wait until the cell offers one.
+        # A reveal is refused while another action is under way, and the client is not told: wait for the
+        # receipt of the press above. Actions are also refused while 4D is not yet the key application:
+        # wait until the cell offers one.
+        def settled():
+            pending = [window]
+            while pending:
+                element = pending.pop()
+                if element.read("AXHelp") in ("Action queued", "Waiting for the application to complete the action"):
+                    return False
+                if element.read("AXRole") != "AXTable":
+                    pending.extend(measure_cost.children(element))
+            return True
+
+        _, seconds = timed(lambda: None, settled)
+        check(seconds is not None, "the press on the array cell is confirmed", seconds)
         far = rows.cell(0, 1949)
         far_content = (far.read("AXChildren") or [far])[0]
         timed(lambda: None, lambda: "AXPress" in far_content.actions(), timeout=5)
@@ -202,13 +217,22 @@ def main():
         check(seconds is not None, "rows hidden through the control array leave the grid", seconds)
 
         # The Count column is enterable, as columns are by default: a press opens the cell's editor
-        # instead of selecting its row, and is not offered before the cell's value is loaded.
+        # instead of selecting its row. Pressed as soon as the client has the cell, its value may not be
+        # loaded: the client then gets an error, never success for a press that did nothing.
         activate_fixture(process, project, "AXB grids")
-        cell = items.cell(1, 700)
-        _, seconds = timed(lambda: None, lambda: "AXPress" in cell.actions())
-        check(seconds is not None, "an enterable cell offers a press once its value is loaded", seconds)
-        _, seconds = timed(lambda: cell.press(), lambda: cell.read("AXFocused") is True)
-        check(seconds is not None, "AXPress on an enterable cell opens its editor", seconds)
+        cell, codes = items.cell(1, 700), []
+
+        def press():
+            codes.append(cell.press())
+            return codes[-1] == 0
+
+        _, seconds = timed(lambda: None, press)
+        check(seconds is not None and set(codes[:-1]) <= {FAILURE}, "AXPress on an enterable cell returns an error until its value is loaded, then success", seconds)
+        print(f"  codes: {codes}", flush=True)
+        results["pressCodes"] = codes
+        check(codes[0] == FAILURE, "the first press came before the value and was refused with kAXErrorFailure")
+        _, seconds = timed(lambda: None, lambda: cell.read("AXFocused") is True)
+        check(seconds is not None, "the press that returned success opened the cell's editor", seconds)
 
         samples = []
         for _ in range(30):

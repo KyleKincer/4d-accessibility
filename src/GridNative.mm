@@ -106,6 +106,7 @@ BOOL AXBGridElementBelongsToView(id element, AXBWindowView *view) {
 // The cell holding 4D's focus, also while 4D is in the background: its editor's text is what it shows.
 - (BOOL)holdsFocus;
 - (BOOL)canEdit;
+- (BOOL)pressAwaitsValue;
 - (BOOL)canDisclose;
 - (BOOL)canFocus;
 - (BOOL)isWidget;
@@ -218,6 +219,8 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
         AXBGridRowAllowsEditing(self.table.grid.descriptor, self.row.key) && [self.table.grid.descriptor[@"columns"][column][@"editable"] boolValue];
 }
 - (BOOL)canEdit { return [self placeAllowsEditing] && [self.value[@"editable"] boolValue]; }
+// Until its value is loaded, a cell that may be editable cannot say what a press on it does.
+- (BOOL)pressAwaitsValue { return [self placeAllowsEditing] && !self.value; }
 - (BOOL)isWidget { return [@[@"checkbox", @"popup", @"button"] containsObject:self.value[@"role"] ?: @""]; }
 - (BOOL)canFocus { return [self canEdit] && (!self.value[@"focusable"] || [self.value[@"focusable"] boolValue]); }
 - (BOOL)canDisclose { return self.isAccessibilityEnabled && [self.row canDisclose]; }
@@ -258,10 +261,20 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 - (BOOL)accessibilityPerformPress {
     if (![self.table synchronizeForAction] || !self.isAccessibilityEnabled) return NO;
     if ([self canDisclose]) return [self.row requestExpanded:!self.row.isAccessibilityDisclosed];
-    // A press on a cell that can be edited opens its editor; on any other it selects the row. Until
-    // the value is loaded, which of them is not known: refuse, as this has just asked for the value.
-    NSDictionary *before = [self placeAllowsEditing] ? self.value : nil;
-    if (!before && [self placeAllowsEditing]) return NO;
+    // A press on a cell that can be edited opens its editor; on any other it selects the row. Until the
+    // value is loaded, which of them is not known: refuse, as this has just asked for the value. AppKit
+    // ignores the result of this method and tells the client the press succeeded; only this exception,
+    // deprecated but still caught, gives the client an error. Not kAXErrorCannotComplete: a press that
+    // opens a modal dialog times out with that, so clients take it to mean the press may have worked.
+    BOOL mayEdit = [self placeAllowsEditing];
+    NSDictionary *before = mayEdit ? self.value : nil;
+    if (mayEdit && !before) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        @throw [NSException exceptionWithName:NSAccessibilityException reason:@"The cell's value is not loaded yet"
+                                     userInfo:@{NSAccessibilityErrorCodeExceptionInfo: @(kAXErrorFailure)}];
+#pragma clang diagnostic pop
+    }
     if ([before[@"editable"] boolValue]) {
         BOOL accepted = [self.table queue:[self isWidget] ? @"gridPress" : @"gridEdit" value:@{@"row": self.row.key, @"column": self.columnKey}];
         if (accepted && [self.value[@"role"] isEqual:@"popup"]) [self.table.owner expectPopupFrom:self.accessibilityChildren.firstObject];
@@ -277,7 +290,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     if (selector == @selector(isAccessibilitySelected) && !AXBGridSelectionKnown(self.table.grid.descriptor)) return NO;
     if (selector == @selector(setAccessibilityFocused:)) return [self canFocus];
     if (selector == @selector(setAccessibilityValue:)) return ![self isWidget] && [self canEdit];
-    if (selector == @selector(accessibilityPerformPress)) return self.isAccessibilityEnabled && (![self placeAllowsEditing] || self.value) && ([self canDisclose] || [self canEdit] || ([self.table.grid.descriptor[@"actions"][@"select"] boolValue] && AXBGridRowAllowsSelection(self.table.grid.descriptor, self.row.key)));
+    if (selector == @selector(accessibilityPerformPress)) return self.isAccessibilityEnabled && ([self canDisclose] || [self canEdit] || [self pressAwaitsValue] || ([self.table.grid.descriptor[@"actions"][@"select"] boolValue] && AXBGridRowAllowsSelection(self.table.grid.descriptor, self.row.key)));
     return [super isAccessibilitySelectorAllowed:selector];
 }
 - (NSRange)accessibilityRowIndexRange {
@@ -450,7 +463,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
     if (AXBActionWhileInactive(selector)) return NO;
     if (selector == @selector(isAccessibilitySelected) && !AXBGridSelectionKnown(self.table.grid.descriptor)) return NO;
-    if (selector == @selector(accessibilityPerformPress)) return self.isAccessibilityElement && ([self.cell canDisclose] || [self.cell canEdit]);
+    if (selector == @selector(accessibilityPerformPress)) return self.isAccessibilityElement && ([self.cell canDisclose] || [self.cell canEdit] || [self.cell pressAwaitsValue]);
     if (selector == @selector(setAccessibilityFocused:) || selector == @selector(setAccessibilityValue:)) return self.isAccessibilityElement && [self.cell canEdit];
     return [super isAccessibilitySelectorAllowed:selector];
 }

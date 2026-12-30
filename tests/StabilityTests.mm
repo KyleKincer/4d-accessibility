@@ -474,8 +474,18 @@ static void PressCase(void) {
     NSDictionary *action = Exchange(window, 61, session, @{@"snapshot": snapshot})[@"action"];
     Check([action[@"operation"] isEqual:@"gridSelect"] && [action[@"value"] isEqual:@[@"first"]], "that press selects the row");
     Exchange(window, 61, session, @{@"snapshot": snapshot, @"receipt": @{@"id": action[@"id"], @"status": @"completed", @"message": @"done"}});
-    Check(![name isAccessibilitySelectorAllowed:press], "an editable column's cell offers no press before its value is loaded");
-    Check(![name accessibilityPerformPress], "that press is refused");
+    // AppKit ignores a NO from the press and answers the client with success. Its own handling of a
+    // client's press turns this exception into the error the client gets.
+    for (id element in @[name, [name accessibilityChildren].firstObject]) {
+        Check([element isAccessibilitySelectorAllowed:press], "AppKit asks an editable column's cell to press before its value is loaded");
+        NSException *refusal;
+        @try { (void)[element accessibilityPerformPress]; } @catch (NSException *exception) { refusal = exception; }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        Check([refusal.name isEqual:NSAccessibilityException] && [refusal.userInfo[NSAccessibilityErrorCodeExceptionInfo] intValue] == kAXErrorFailure,
+              "that press is refused with an accessibility error");
+#pragma clang diagnostic pop
+    }
     Check(!Exchange(window, 61, session, @{@"snapshot": snapshot})[@"action"], "the refused press runs nothing");
     NSMutableArray *rows = [NSMutableArray new];
     for (NSString *key in grid[@"rows"]) [rows addObject:@{@"id": key, @"cells": @[
