@@ -7,7 +7,8 @@
 // 4D renders each form object into a bitmap on a background thread and installs the
 // image as the contents of a CALayer named after the object. This module observes the
 // CoreText and HIToolbox text calls made by 4D's own images and follows the drawn text
-// through the bitmap image to the layer. It never changes what is drawn.
+// through the bitmap image to the layer. Tick boxes are followed the same way, from the button cell
+// 4D draws them with. It never changes what is drawn.
 
 // Install the observation once. Returns NO when no 4D image imports the observed calls.
 BOOL AXBDrawnTextInitialize(void);
@@ -28,6 +29,12 @@ NSArray<NSValue *> *AXBDrawnTextOriginsWithThemedForLayer(CALayer *layer);
 // The box of each themed text, keyed by its index in those calls' arrays, in the layer's
 // points from the top left of its image; nil if unknown. A tab's label box is its segment.
 NSDictionary<NSNumber *, NSValue *> *AXBDrawnTextThemedBoxesForLayer(CALayer *layer);
+// The tick boxes 4D drew in this layer, such as a list box's checkbox columns: each with its "area"
+// in the layer's points from the top left of its image, its "state" as 4D drew it (0, 1, or 2 for
+// mixed) and whether it is "enabled". The same array is returned until 4D draws the layer again.
+NSArray<NSDictionary *> *AXBDrawnTicksForLayer(CALayer *layer);
+// Test support: record a synthetic layer's tick boxes, in its points; record its origins first.
+void AXBDrawnTicksRecordForTesting(CALayer *layer, NSArray<NSDictionary *> *ticks);
 // Test support: mark which of a synthetic layer's recorded texts HIToolbox drew.
 void AXBDrawnTextRecordThemedForTesting(CALayer *layer, NSIndexSet *themed);
 // Test support: mark themed texts with their boxes; record the layer's origins first.

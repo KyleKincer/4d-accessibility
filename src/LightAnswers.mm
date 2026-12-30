@@ -434,6 +434,7 @@ static CGFloat RowPitch(NSArray<NSDictionary *> *rows) {
 // The cell of a list box at a point, in the bridge's grid identifiers; nil when no row or column
 // is certain there.
 static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, NSString *table, NSNumber *scrolled, NSInteger open, NSRect editor) {
+    if (AXBDrawnBlank(layer)) return nil; // What it drew before is gone.
     NSRect object = ObjectRect(layer, info);
     NSMutableDictionary *sized = [info mutableCopy];
     sized[@"width"] = @(NSWidth(object)); sized[@"height"] = @(NSHeight(object));
@@ -488,10 +489,27 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     if (number < 1) return nil;
     NSArray *cells = drawn[@"cells"];
     NSString *text = column < cells.count ? cells[column] : @"";
-    BOOL textless = NO;
-    for (NSDictionary *item in defined) if ([item[@"key"] isEqual:key]) textless = [item[@"textless"] boolValue];
-    NSMutableDictionary *cell = [@{@"identifier": AXBIdentifierAppend(table, @[absolute ? @"cell" : @"visible", [NSString stringWithFormat:@"%ld", (long)number], key]), @"role": NSAccessibilityCellRole,
-             @"area": [NSValue valueWithRect:NSMakeRect(x, edge - pitch, width, pitch)]} mutableCopy];
+    BOOL textless = NO, ticked = NO;
+    for (NSDictionary *item in defined) if ([item[@"key"] isEqual:key]) { textless = [item[@"textless"] boolValue]; ticked = [item[@"tick"] boolValue]; }
+    NSRect area = NSMakeRect(x, edge - pitch, width, pitch);
+    NSString *identifier = AXBIdentifierAppend(table, @[absolute ? @"cell" : @"visible", [NSString stringWithFormat:@"%ld", (long)number], key]);
+    // The tick box drawn in the cell. Of none, or of several, the state is not known.
+    NSDictionary *tick = nil;
+    NSUInteger ticks = 0;
+    for (NSDictionary *item in AXBDrawnTicksForLayer(layer)) {
+        NSRect box = [item[@"area"] rectValue];
+        if (NSPointInRect(NSMakePoint(NSMidX(box), NSHeight(layer.bounds) - NSMidY(box)), area) && !ticks++) tick = item;
+    }
+    if (ticks || ticked) {
+        // The bridge's own element for it: the checkbox in the cell, named by its column.
+        NSMutableDictionary *box = [@{@"identifier": AXBIdentifierAppend(identifier, @[@"checkbox"]), @"role": NSAccessibilityCheckBoxRole, @"tick": @YES,
+                                      @"area": [NSValue valueWithRect:area]} mutableCopy];
+        NSString *title = AXBGenericFormsPlain(columns[column][@"header"]);
+        if (title) box[@"label"] = title;
+        if (ticks == 1) { box[@"value"] = tick[@"state"]; box[@"able"] = tick[@"enabled"]; }
+        return box;
+    }
+    NSMutableDictionary *cell = [@{@"identifier": identifier, @"role": NSAccessibilityCellRole, @"area": [NSValue valueWithRect:area]} mutableCopy];
     if (text.length || !textless) cell[@"value"] = text;
     return cell;
 }
@@ -602,7 +620,8 @@ static NSDictionary *Describe(AXBPlace place, CALayer *context, NSDictionary *ob
     }
     if (label.length) facts[@"label"] = label;
     NSNumber *enabled = AXBRecordEnabled(place.window, path);
-    if (enabled) facts[@"enabled"] = enabled;
+    // A tick box of a column that cannot be entered is drawn disabled, in a list that is not.
+    if (enabled) facts[@"enabled"] = facts[@"able"] ? @(enabled.boolValue && [facts[@"able"] boolValue]) : enabled;
     facts[@"frame"] = [NSValue valueWithRect:ScreenFrame(place.window, place.view, layer, area)];
     return facts;
 }
@@ -768,6 +787,28 @@ static NSWindow *WindowAt(NSPoint point) {
     return nil;
 }
 
+// The list whose tick boxes are watched, by its window and path, what 4D last drew of them and how
+// far the list was scrolled: the list with the focus, or the one a client last asked about.
+static NSArray<NSString *> *TickPath;
+static NSInteger TickWindow;
+static NSArray<NSDictionary *> *Ticks;
+static NSNumber *TickScroll;
+static CFRunLoopTimerRef Watch; // Runs only while a client observes the application.
+
+static CALayer *LayerAt(AXBPlace place, NSArray<NSString *> *path) {
+    CALayer *context = place.form, *layer = nil;
+    for (NSString *name in path) {
+        layer = context ? AXBInternalFormChild(context, name) : nil;
+        context = layer ? AXBInternalSubformContext(layer) : nil;
+    }
+    return layer;
+}
+
+static void WatchTicks(AXBPlace place, NSArray<NSString *> *path) {
+    TickWindow = place.window.windowNumber; TickPath = path;
+    Ticks = AXBDrawnTicksForLayer(LayerAt(place, path)); TickScroll = AXBRecordScrollTop(place.window, path);
+}
+
 id AXBLightElementAtPoint(NSPoint point) {
     NSWindow *window = WindowAt(point);
     AXBPlace place;
@@ -782,6 +823,8 @@ id AXBLightElementAtPoint(NSPoint point) {
     NSArray<NSString *> *path = nil;
     facts = form ? HitIn(place, place.form, form[@"objects"], AXBIdentifierAppend(@"axb", @[form[@"name"]]), @[], [place.form convertPoint:local fromLayer:place.view.layer], 0, &path) : nil;
     // A tab is a place in its object: it keeps what was there when it was asked for.
+    // A click ticks a box as it gives the list the focus: what was drawn before it is known from here.
+    if ([facts[@"tick"] boolValue] && Watch && !(TickWindow == window.windowNumber && [TickPath isEqual:path])) WatchTicks(place, path);
     return facts ? ElementFor(window.windowNumber, [facts[@"part"] boolValue] && !facts[@"at"] ? nil : path, facts) : nil;
 }
 
@@ -805,12 +848,11 @@ id AXBLightFocusedElement(void) {
 // While a client observes the application, a change of the focused element, or of its value, is
 // posted. AppKit asks the application whether it supports notifications as a client starts
 // observing, and asks an element before it sends one that someone observes.
-static CFRunLoopTimerRef Watch;
 static AXBLightElement *LastFocus;
 static id LastValue;
 static BOOL FocusUnwanted;
-
 static void StopWatching(void) {
+    TickPath = nil; Ticks = nil; TickScroll = nil;
     if (Watch) { CFRunLoopTimerInvalidate(Watch); CFRelease(Watch); Watch = NULL; }
     LastFocus = nil; LastValue = nil; FocusUnwanted = NO;
 }
@@ -821,8 +863,35 @@ static BOOL Post(id element, NSAccessibilityNotificationName name) {
     return NotificationWanted;
 }
 
+// A tick box that is drawn in the same place with another state was ticked or cleared. Nothing is
+// compared until 4D draws the list again, nor across a scroll, where other rows took the places.
+static void CheckTicks(void) {
+    AXBPlace place;
+    if (!TickPath || !PlaceOf([NSApp windowWithWindowNumber:TickWindow], &place)) return;
+    NSArray<NSDictionary *> *before = Ticks, *now = AXBDrawnTicksForLayer(LayerAt(place, TickPath));
+    if (now == before) return;
+    NSNumber *scroll = TickScroll;
+    NSArray<NSString *> *path = TickPath;
+    WatchTicks(place, path);
+    if (!before || before.count != now.count || !(scroll == TickScroll || [scroll isEqual:TickScroll])) return;
+    NSMutableArray<NSDictionary *> *changed = [NSMutableArray new];
+    for (NSUInteger i = 0; i < now.count; i++) {
+        if (![now[i][@"area"] isEqual:before[i][@"area"]]) return;
+        if (![now[i][@"state"] isEqual:before[i][@"state"]]) [changed addObject:now[i]];
+    }
+    // Many at once are other rows in the same places, such as after a sort, not ticks.
+    if (changed.count > 3) return;
+    CGFloat height = NSHeight(LayerAt(place, path).bounds);
+    for (NSDictionary *tick in changed) {
+        NSRect box = [tick[@"area"] rectValue];
+        NSDictionary *facts = DescribeIn(place, path, NO, [NSValue valueWithPoint:NSMakePoint(NSMidX(box), height - NSMidY(box))]);
+        if ([facts[@"tick"] boolValue]) Post(ElementFor(place.window.windowNumber, path, facts), NSAccessibilityValueChangedNotification);
+    }
+}
+
 static void CheckFocus(void) {
     if (!Enabled || AXBActivationIsActive()) { StopWatching(); return; }
+    CheckTicks();
     AXBLightElement *focus = AXBLightFocusedElement();
     if (focus != LastFocus) {
         // The field just left takes its final value before the client hears it was left.
@@ -830,6 +899,9 @@ static void CheckFocus(void) {
         LastFocus = focus;
         LastValue = focus.facts[@"value"];
         if (focus) FocusUnwanted = !Post(focus, NSAccessibilityFocusedUIElementChangedNotification);
+        AXBPlace place;
+        if (Watch && focus.layerPath && ([focus.facts[@"role"] isEqual:NSAccessibilityTableRole] || focus.part) &&
+            !(TickWindow == focus.windowNumber && [TickPath isEqual:focus.layerPath]) && PlaceOf([NSApp windowWithWindowNumber:focus.windowNumber], &place)) WatchTicks(place, focus.layerPath);
     } else if (focus && !focus.secure && focus.facts[@"value"] != LastValue && ![focus.facts[@"value"] isEqual:LastValue]) {
         LastValue = focus.facts[@"value"];
         // Neither notification has an observer left: stop until a client asks again.

@@ -2495,9 +2495,12 @@ static void LightAnswersTest(void) {
         @"partTwo": object(@"subform", 150, 200, 110, 40, @{@"detailForm": @"Part"})};
     NSDictionary *form = @{@"axb": @{@"automationKey": @"customer.main"}, @"pages": @[@{@"objects": objects}]};
     NSDictionary *part = @{@"pages": @[@{@"objects": @{@"btnGo": object(@"button", 5, 5, 40, 24, @{@"text": @"Go"}), @"line": object(@"input", 50, 5, 50, 18, nil)}}]};
+    NSDictionary *order = @{@"pages": @[@{@"objects": @{@"orderTitle": object(@"text", 20, 10, 60, 17, @{@"text": @"Order"}), @"lines": object(@"listbox", 20, 40, 300, 96, @{@"columns": @[
+        @{@"name": @"item", @"header": @{@"text": @"Item"}, @"width": @160}, @{@"name": @"ship", @"header": @{@"text": @"Ship"}, @"width": @60, @"controlType": @"checkbox", @"dataSourceTypeHint": @"boolean"},
+        @{@"name": @"count", @"header": @{@"text": @"Count"}, @"width": @60}]})}}]};
     // Two forms only their names tell apart.
     NSDictionary *twin = @{@"pages": @[@{@"objects": @{@"a": object(@"button", 10, 10, 50, 20, nil), @"b": object(@"button", 70, 10, 50, 20, nil), @"c": object(@"button", 130, 10, 50, 20, nil)}}]};
-    NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
+    NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/Order": order, @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
     AXBFormCatalogSetProjectForTesting(project);
     AXBLightLoadIndexForTesting();
 
@@ -2579,6 +2582,35 @@ static void LightAnswersTest(void) {
     Check([[input accessibilityIdentifier] isEqual:@"axb/customer.main/inputName"] && [[input accessibilityValue] isEqual:@"Grace"], "an element held keeps its last facts once its window is gone");
     Check(!AXBActivationIsActive(), "none of these questions wakes the process");
     [window close];
+
+    // A list box's tick boxes, as 4D draws them.
+    NSWindow *orderWindow = Window(@"AXB light ticks");
+    NSView *orderView = show(orderWindow);
+    CALayer *orderContext = orderView.layer.sublayers.lastObject;
+    MessageLayer(orderContext, @"orderTitle", NSMakeRect(20, height - 27, 60, 17), @[@"Order"]);
+    CALayer *lines = MessageLayer(orderContext, @"lines", NSMakeRect(15, height - 40 - 96 - 5, 310, 106), @[@"Item", @"Ship", @"Count", @"Pen", @"1", @"Ink", @"1", @"Pad", @"1"]);
+    NSMutableArray *origins = [NSMutableArray new];
+    for (NSArray *at in @[@[@8, @21], @[@170, @21], @[@230, @21], @[@8, @42], @[@230, @42], @[@8, @62], @[@230, @62], @[@8, @82], @[@230, @82]])
+        [origins addObject:[NSValue valueWithPoint:NSMakePoint([at[0] doubleValue], [at[1] doubleValue])]];
+    AXBDrawnTextRecordOriginsForTesting(lines, origins);
+    AXBDrawnTextRecordThemedForTesting(lines, [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)]);
+    auto tick = [](CGFloat x, NSUInteger row, NSInteger state, BOOL enabled) { return @{@"area": [NSValue valueWithRect:NSMakeRect(x, 28 + 20 * row, 18, 18)], @"state": @(state), @"enabled": @(enabled)}; };
+    AXBDrawnTicksRecordForTesting(lines, @[tick(187, 0, 0, YES), tick(187, 1, 1, YES), tick(187, 2, 2, NO)]);
+    id (^cell)(CGFloat, NSUInteger) = ^id(CGFloat x, NSUInteger row) { return AXBLightElementAtPoint([orderWindow convertPointToScreen:[orderView convertPoint:NSMakePoint(15 + x, height - 35 - 37 - 20 * row) toView:nil]]); };
+    id off = cell(196, 0), on = cell(196, 1), mixed = cell(196, 2);
+    Check([[off accessibilityRole] isEqual:NSAccessibilityCheckBoxRole] && [[off accessibilityIdentifier] hasSuffix:@"/lines/visible/1/ship/checkbox"] && [[off accessibilityLabel] isEqual:@"Ship"],
+          "a tick box in a list is a checkbox named by its column, in its cell");
+    Check([[off accessibilityValue] isEqual:@0] && [[on accessibilityValue] isEqual:@1] && [[mixed accessibilityValue] isEqual:@2], "its value is what 4D drew: 0, 1, or 2 for mixed");
+    id text = cell(240, 1);
+    Check([[text accessibilityRole] isEqual:NSAccessibilityCellRole] && [[text accessibilityValue] isEqual:@"1"], "a cell whose text is 1 is not a tick box");
+    AXBDrawnTicksRecordForTesting(lines, @[tick(187, 0, 1, YES), tick(187, 1, 1, YES)]);
+    usleep(30000);
+    Check([[off accessibilityValue] isEqual:@1], "an element held reads the state drawn now");
+    Check([[mixed accessibilityRole] isEqual:NSAccessibilityCheckBoxRole] && [mixed accessibilityValue] == nil && [cell(196, 2) accessibilityValue] == nil, "a tick box that is not drawn has no value, not 0");
+    AXBDrawnTicksRecordForTesting(lines, @[tick(172, 0, 1, YES), tick(195, 0, 0, YES)]);
+    usleep(30000);
+    Check([cell(196, 0) accessibilityValue] == nil, "nor does a cell where two are drawn");
+    [orderWindow close];
 
     NSWindow *twinWindow = Window(@"AXB light twins");
     NSView *twinView = show(twinWindow);
