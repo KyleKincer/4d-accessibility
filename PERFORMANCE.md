@@ -59,7 +59,7 @@ A client finds out through the `AXBLightAnswers` attribute of the application el
 
 | Value | Meaning |
 | --- | --- |
-| absent (an error) | Not supported, or turned off. Do not hit-test: it can wake the bridge |
+| absent (an error) | Not supported, turned off, or the project's forms could not be read. Do not hit-test: it can wake the bridge |
 | 0 | Supported, while the index of the project's forms loads. The first read starts it |
 | 1 | Ready |
 | 2 | The bridge is active, and answers in full instead |

@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--run", action="store_true")
@@ -60,3 +61,5 @@ if args.run:
         "AXB_TEST_COMPONENT_ARCHIVE": str(archive),
         "AXB_TEST_CATALOG_ARCHIVE": str(catalog_archive),
     })
+# Needs no unlocked desktop.
+subprocess.run([sys.executable, str(root / "test_light_answers.py")], check=True)

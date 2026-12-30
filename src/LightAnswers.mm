@@ -20,6 +20,16 @@ static BOOL Enabled;
 // The catalog's generation the index was read for, 0 without one, and the last one a load was
 // started for: each project's forms are read once.
 static uint64_t IndexOf, Started;
+static uint64_t Unreadable; // The generation whose load failed: it is not tried again.
+
+// Runs work that 4D or AppKit would not guard: an exception of either language that left it would
+// end 4D. The work then has no result.
+static BOOL Ran(void (NS_NOESCAPE ^work)(void)) {
+    @try { work(); return YES; }
+    @catch (NSException *exception) { NSLog(@"4D Accessibility: light answers: %@: %@", exception.name, exception.reason); }
+    @catch (...) { NSLog(@"4D Accessibility: light answers: a C++ exception"); }
+    return NO;
+}
 
 // MARK: The index of the project's forms
 
@@ -85,8 +95,10 @@ static BOOL IndexReady(void) {
     if (Started == project) return NO;
     Started = project;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        std::shared_ptr<AXBIndex> built = BuildIndex();
-        AXBRunOnMain(^{ KeepIndex(built, project); });
+        __block std::shared_ptr<AXBIndex> built;
+        BOOL read = Ran(^{ built = BuildIndex(); });
+        std::shared_ptr<AXBIndex> index = built;
+        AXBRunOnMain(^{ if (read) KeepIndex(index, project); else if (Started == project) Unreadable = project; });
     });
     return NO;
 }
@@ -295,6 +307,13 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 
 @implementation AXBLightElement
 - (void)refresh {
+    if (Ran(^{ [self read]; })) return;
+    // What the object holds now is not known.
+    NSMutableDictionary *kept = [self.facts mutableCopy];
+    [kept removeObjectsForKeys:@[@"value", @"complete", @"drawn", @"field"]];
+    self.facts = kept; self.editorText = self.editorDrawn = nil;
+}
+- (void)read {
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (!NSThread.isMainThread || !self.layerPath || now - self.readAt < 0.02) return;
     self.readAt = now;
@@ -341,7 +360,11 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 - (NSRect)accessibilityFrame { return [self.facts[@"frame"] rectValue]; }
 // Left out where it is not known, rather than claimed.
 - (BOOL)isAccessibilityEnabled { return [self.facts[@"enabled"] boolValue]; }
-- (BOOL)isAccessibilityFocused { return AXBLightFocusedElement() == self; }
+- (BOOL)isAccessibilityFocused {
+    __block BOOL focused = NO;
+    Ran(^{ focused = AXBLightFocusedElement() == self; });
+    return focused;
+}
 - (BOOL)accessibilityShouldSendNotification:(NSString *)notification { (void)notification; NotificationWanted = true; return YES; }
 // These answers only describe: acting on a control wakes the bridge first.
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
@@ -1088,14 +1111,26 @@ static void CheckFocus(void) {
     }
 }
 
+// A check that fails three times in a row fails again a tenth of a second later: no more are made
+// for the project that is open.
+static NSUInteger FailedChecks;
+static uint64_t Unwatchable;
 static void StartWatching(void) {
-    if (Watch || !Enabled || AXBActivationIsActive()) return;
+    if (Watch || !Enabled || AXBActivationIsActive() || Unwatchable == AXBFormCatalogGeneration()) return;
     CFRunLoopRef main = CFRunLoopGetMain();
     CFArrayRef modes = CFRunLoopCopyAllModes(main);
     if (!modes) return;
-    LastFocus = AXBLightFocusedElement();
+    Ran(^{ LastFocus = AXBLightFocusedElement(); });
     LastValue = LastFocus.facts[@"value"];
-    Watch = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 0.1, 0.1, 0, 0, ^(CFRunLoopTimerRef timer) { (void)timer; @autoreleasepool { CheckFocus(); } });
+    FailedChecks = 0;
+    Watch = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 0.1, 0.1, 0, 0, ^(CFRunLoopTimerRef timer) {
+        (void)timer;
+        @autoreleasepool {
+            if (Ran(^{ CheckFocus(); })) { FailedChecks = 0; return; }
+            LastFocus = nil; LastValue = nil; TickPath = nil;
+            if (++FailedChecks >= 3) { Unwatchable = AXBFormCatalogGeneration(); StopWatching(); }
+        }
+    });
     CFRunLoopTimerSetTolerance(Watch, 0.02);
     // 4D's modal loops run in modes of their own.
     for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) CFRunLoopAddTimer(main, Watch, (CFStringRef)CFArrayGetValueAtIndex(modes, i));
@@ -1107,6 +1142,10 @@ static void StartWatching(void) {
 // For a moment after a client's read wakes the bridge, its forms are not yet described: a question
 // already on its way still gets a light answer rather than a window.
 static BOOL Answering(void) { return Enabled && (!AXBActivationIsActive() || AXBActivationJustWokenByClient(1.0)); }
+
+// Whether a client may count on answers: not where the project's forms could not be read. The
+// questions then still get no answer rather than AppKit's, which would wake the bridge.
+static BOOL Offered(void) { return Enabled && (AXBActivationIsActive() || Unreadable != AXBFormCatalogGeneration()); }
 
 // AppKit's own answer where 4D draws nothing: menus, panels and other native windows. Never one of
 // 4D's windows, nor the title AppKit draws in one, which would make AppKit read its children.
@@ -1153,7 +1192,7 @@ static void Install(void) {
                 for (NSWindow *window in NSApp.windows)
                     if (window.isVisible && [window isKindOfClass:forms] && NSPointInRect(point, NSInsetRect(window.frame, -32, -32))) return nil;
                 return Native(original(), nil);
-            } @catch (NSException *exception) { (void)exception; return nil; }
+            } @catch (...) { return nil; }
         });
         focus = Replace(type, @selector(accessibilityFocusedUIElement), ^id(id app) {
             id (^original)(void) = ^id { return ((id (*)(id, SEL))focus)(app, @selector(accessibilityFocusedUIElement)); };
@@ -1163,15 +1202,15 @@ static void Install(void) {
                 if (light) return light;
                 NSWindow *window = NSApp.keyWindow;
                 return [window isKindOfClass:NSClassFromString(@"V4DNSWindow")] ? nil : Native(original(), window);
-            } @catch (NSException *exception) { (void)exception; return nil; }
+            } @catch (...) { return nil; }
         });
         value = Replace(type, @selector(accessibilityAttributeValue:), ^id(id app, NSString *attribute) {
-            if (Enabled && [attribute isEqual:@"AXBLightAnswers"]) return AXBActivationIsActive() ? @2 : NSThread.isMainThread && IndexReady() ? @1 : @0;
+            if (Offered() && [attribute isEqual:@"AXBLightAnswers"]) return AXBActivationIsActive() ? @2 : NSThread.isMainThread && IndexReady() ? @1 : @0;
             return ((id (*)(id, SEL, NSString *))value)(app, @selector(accessibilityAttributeValue:), attribute);
         });
         names = Replace(type, @selector(accessibilityAttributeNames), ^id(id app) {
             NSArray *all = ((id (*)(id, SEL))names)(app, @selector(accessibilityAttributeNames));
-            return Enabled ? [all arrayByAddingObject:@"AXBLightAnswers"] : all;
+            return Offered() ? [all arrayByAddingObject:@"AXBLightAnswers"] : all;
         });
         notifications = Replace(type, @selector(accessibilitySupportsNotifications), ^BOOL(id app) {
             if (Enabled && NSThread.isMainThread) AXBRunOnMain(^{ StartWatching(); });
@@ -1190,8 +1229,7 @@ static BOOL TurnedOff(void) {
 BOOL AXBLightEnabled(void) { return Enabled; }
 NSString *AXBLightDescription(void) { return Enabled ? @"light answers on" : @"light answers off"; }
 
-void AXBLightInitialize(void) {
-    if (TurnedOff() || AXBActivationIsOff() || !AXBDrawnTextAvailable()) return;
+static void Enable(void) {
     AXBRunOnMain(^{
         if (Enabled || !NSApp) return;
         Enabled = YES;
@@ -1203,6 +1241,10 @@ void AXBLightInitialize(void) {
         }];
         Install();
     });
+}
+
+void AXBLightInitialize(void) {
+    if (!TurnedOff() && !AXBActivationIsOff() && AXBDrawnTextAvailable()) Enable();
 }
 
 void AXBLightShutdown(void) {
@@ -1217,5 +1259,6 @@ void AXBLightShutdown(void) {
     }, 2);
 }
 
+void AXBLightEnableForTesting(void) { Enable(); }
 void AXBLightLoadIndexForTesting(void) { Started = AXBFormCatalogGeneration(); KeepIndex(BuildIndex(), Started); }
 void AXBLightDuringLoadForTesting(dispatch_block_t block) { DuringLoad = [block copy]; }

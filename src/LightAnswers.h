@@ -7,7 +7,7 @@
 // to 4D Server and do not wake the bridge. Reading a window's children still wakes it.
 //
 // A client detects them with the AXBLightAnswers attribute of the application element:
-//   absent  not supported, or turned off
+//   absent  not supported, turned off, or the project's forms could not be read
 //   0       supported; the index of the project's forms is loading, which this read starts
 //   1       ready
 //   2       the bridge is active, and answers in full instead
@@ -25,6 +25,8 @@ NSString *AXBLightDescription(void);
 // The answers themselves (also used by tests). Main thread only.
 id AXBLightElementAtPoint(NSPoint point);
 id AXBLightFocusedElement(void);
+// Test support: turn them on without 4D's drawing.
+void AXBLightEnableForTesting(void);
 // Test support: load the index now, on this thread.
 void AXBLightLoadIndexForTesting(void);
 // Test support: run on the loading thread once a load has read which forms there are.
