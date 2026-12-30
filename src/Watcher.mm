@@ -410,6 +410,11 @@ void AXBWatcherShutdown(void) {
     }
 }
 
+void AXBWatcherSessionOpened(NSInteger windowID) {
+    EnsureWatcherState();
+    @synchronized(WatcherLock) { AreaFirst.started(windowID); }
+}
+
 NSString *AXBWatcherHandleCommand(NSString *operation, NSInteger windowID) {
     EnsureWatcherState();
     if ([operation isEqualToString:@"activate"]) {

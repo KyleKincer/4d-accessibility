@@ -43,9 +43,11 @@ struct AXBAreaFirst {
 
     // Whether to leave this window for now. The head start begins as the form first answers, not
     // when it was asked: a form that loads slowly answers late. A window asked about again much
-    // later may show another form.
+    // later may show another form, even if the last one never started.
     bool wait(long window, double now) {
         for (auto it = asked.begin(); it != asked.end();) it = now - it->second > kForget ? asked.erase(it) : std::next(it);
         return now - asked.emplace(window, now).first->second < kHeadStart;
     }
+    // A session opened. The next form shown in this window gets a head start of its own.
+    void started(long window) { asked.erase(window); }
 };

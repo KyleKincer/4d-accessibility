@@ -118,6 +118,7 @@ extern "C" void PluginMain(PA_long32 selector, PA_PluginParameters parameters) {
                 sLONG_PTR native = PA_GetWindowPtr(reinterpret_cast<PA_WindowRef>(static_cast<intptr_t>(windowID)));
                 if (PA_GetLastError() != eER_NoErr) native = 0;
                 ReturnText(parameters, AXBOpen(windowID, PA_GetCurrentProcessNumber(), reinterpret_cast<void *>(native)));
+                AXBWatcherSessionOpened(windowID);
                 break;
             }
             case 6: AXBArea(parameters); break;

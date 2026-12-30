@@ -445,6 +445,8 @@ static void RetryCase(void) {
     Check(!area.wait(1, 11.1) && !area.wait(1, 11.4), "but not once the area has had its chance");
     Check(area.wait(2, 11.4), "each window has its own head start");
     Check(area.wait(1, 30), "a later form in the same window has one too");
+    area.started(1);
+    Check(area.wait(1, 32), "even when it follows the last one at once");
 #else
     Fail("the watcher has no retry limit for a failing form");
 #endif

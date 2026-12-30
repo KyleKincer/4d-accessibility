@@ -7,7 +7,8 @@ keeps its own process variables, so neither sees the other's registration. When 
 form, the second session replaced the first, and AXB_Pulse ran twice.
 
 The fixture opens compiled dialogs in real 4D while the bridge is active. Every other one takes
-half a second to load, which lets the watcher ask first. A process samples the names of the
+half a second to load, which lets the watcher ask first, and every fourth one is shown in the window
+of the dialog before it. A process samples the names of the
 bridge's per-session processes, and each dialog must have exactly one.
 
 It then opens a form that has the area in a project without the host methods, where the area can
@@ -66,14 +67,22 @@ While (Not(File("/RESOURCES/go.txt").exists))
  DELAY PROCESS(Current process; 10)
 End while
 For ($index; 1; Num(File("/RESOURCES/count.txt").getText()))
- $window:=Open form window("OneDialog"; Plain form window; 420; 120)
+ // Every fourth dialog follows the one before it in the same window.
+ If ($index%4#0)
+  $window:=Open form window("OneDialog"; Plain form window; 420; 120)
+ End if
  Use (Storage.one)
   Storage.one.dialog:=$index
  End use
  DIALOG("OneDialog"; New object("title"; "One start "+String($index); "slow"; $index%2=0; "ticks"; 0; "limit"; Num(File("/RESOURCES/ticks.txt").getText())))
- CLOSE WINDOW($window)
- DELAY PROCESS(Current process; 30)
+ If ($index%4#3)
+  CLOSE WINDOW($window)
+  DELAY PROCESS(Current process; 30)
+ End if
 End for
+If ($index%4=0)
+ CLOSE WINDOW($window)
+End if
 Use (Storage.one)
  Storage.one.done:=True
 End use
