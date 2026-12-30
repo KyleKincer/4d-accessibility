@@ -1,9 +1,9 @@
 {
  "passed": true,
- "sourceSha256": "86b1947c3e0f660d1136789511b102acd363e1f69d66e9b645b57b01888d56b5",
- "budgetSha256": "90bf745c0739d42c6ea501b8475ca750fd87dd180de2698142a09b7fe40a3b24",
- "commit": "29ba5a12fedfcc40d05db7cfae0a2412e5ddb211",
- "checkedAt": "2026-12-30T07:43:15-0500",
+ "sourceSha256": "7e8ce24f2d09c18d465fbed2cab501fc1d914b95f98ca26e7727552da2bcae41",
+ "budgetSha256": "4e051598a288ec747796be7e363948146138ce0c37b1b5f811874dd64bbfb1b6",
+ "commit": "b9bbabd4e8465f96c7373944d0582bb67e8086d1",
+ "checkedAt": "2026-12-30T10:33:43-0500",
  "application": "4D 20.8 build 20.102009 (arm64)",
  "macOS": "26.6.2",
  "modes": {
@@ -14,11 +14,11 @@
    "metrics": [
     {
      "metric": "phases.quiet.cpuPercent",
-     "median": 2.1,
+     "median": 1.4,
      "runs": [
-      1.9,
-      2.1,
-      2.4
+      1.7,
+      1.2,
+      1.4
      ],
      "max": 4.5,
      "passed": true
@@ -36,11 +36,11 @@
     },
     {
      "metric": "phases.scroll.cpuPercent",
-     "median": 22.6,
+     "median": 16.3,
      "runs": [
-      22.7,
-      22.5,
-      22.6
+      16.3,
+      16.9,
+      16.0
      ],
      "max": 33,
      "passed": true
@@ -58,11 +58,11 @@
     },
     {
      "metric": "phases.scroll.maxMs",
-     "median": 54,
+     "median": 51,
      "runs": [
-      54,
-      53,
-      54
+      51,
+      51,
+      50
      ],
      "max": 150,
      "passed": true
@@ -73,18 +73,18 @@
      "runs": [
       284,
       284,
-      283
+      284
      ],
      "max": 310,
      "passed": true
     },
     {
      "metric": "openLargeMs.median",
-     "median": 163,
+     "median": 156,
      "runs": [
-      163,
-      168,
-      158
+      156,
+      153,
+      166
      ],
      "max": 250,
      "passed": true
@@ -95,136 +95,139 @@
      "attempt": 1,
      "phases": {
       "quiet": {
-       "cpuPercent": 1.9,
+       "cpuPercent": 1.7,
        "seconds": 31.0,
-       "rssMB": 279
+       "rssMB": 278
       },
       "idle": {
-       "cpuPercent": 17.0,
-       "seconds": 30.1,
+       "cpuPercent": 7.9,
+       "seconds": 30.0,
        "rssMB": 282,
-       "ticks": 797,
-       "medianMs": 37,
-       "p99Ms": 58,
-       "maxMs": 61,
-       "over50Ms": 88,
+       "ticks": 783,
+       "medianMs": 42,
+       "p99Ms": 57,
+       "maxMs": 60,
+       "over50Ms": 72,
        "over100Ms": 0
       },
       "scroll": {
-       "cpuPercent": 22.7,
+       "cpuPercent": 16.3,
        "seconds": 30.1,
        "rssMB": 284,
-       "ticks": 851,
-       "medianMs": 34,
-       "p99Ms": 52,
-       "maxMs": 54,
-       "over50Ms": 26,
+       "ticks": 865,
+       "medianMs": 40,
+       "p99Ms": 48,
+       "maxMs": 51,
+       "over50Ms": 1,
        "over100Ms": 0
       }
      },
      "latency": null,
+     "server": null,
      "openLargeMs": {
-      "median": 163,
-      "max": 177,
+      "median": 156,
+      "max": 167,
       "runs": [
-       177,
-       163,
-       146
+       167,
+       155,
+       156
       ]
      },
-     "startupSeconds": 3.22,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 3.98,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     },
     {
      "attempt": 2,
      "phases": {
       "quiet": {
-       "cpuPercent": 2.1,
-       "seconds": 31.0,
+       "cpuPercent": 1.2,
+       "seconds": 30.2,
        "rssMB": 278
       },
       "idle": {
-       "cpuPercent": 16.7,
+       "cpuPercent": 7.0,
        "seconds": 30.1,
        "rssMB": 282,
-       "ticks": 785,
-       "medianMs": 37,
-       "p99Ms": 59,
-       "maxMs": 63,
-       "over50Ms": 100,
+       "ticks": 763,
+       "medianMs": 42,
+       "p99Ms": 57,
+       "maxMs": 62,
+       "over50Ms": 110,
        "over100Ms": 0
       },
       "scroll": {
-       "cpuPercent": 22.5,
+       "cpuPercent": 16.9,
        "seconds": 30.0,
        "rssMB": 284,
-       "ticks": 861,
-       "medianMs": 33,
-       "p99Ms": 52,
-       "maxMs": 53,
-       "over50Ms": 21,
+       "ticks": 869,
+       "medianMs": 40,
+       "p99Ms": 49,
+       "maxMs": 51,
+       "over50Ms": 2,
        "over100Ms": 0
       }
      },
      "latency": null,
+     "server": null,
      "openLargeMs": {
-      "median": 168,
-      "max": 168,
+      "median": 153,
+      "max": 154,
       "runs": [
-       168,
-       156,
-       168
+       153,
+       154,
+       151
       ]
      },
-     "startupSeconds": 2.91,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 3.17,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     },
     {
      "attempt": 3,
      "phases": {
       "quiet": {
-       "cpuPercent": 2.4,
-       "seconds": 31.1,
-       "rssMB": 278
+       "cpuPercent": 1.4,
+       "seconds": 30.1,
+       "rssMB": 279
       },
       "idle": {
-       "cpuPercent": 16.1,
-       "seconds": 30.1,
+       "cpuPercent": 6.8,
+       "seconds": 30.0,
        "rssMB": 282,
-       "ticks": 795,
-       "medianMs": 37,
-       "p99Ms": 58,
+       "ticks": 774,
+       "medianMs": 42.0,
+       "p99Ms": 57,
        "maxMs": 60,
-       "over50Ms": 95,
+       "over50Ms": 110,
        "over100Ms": 0
       },
       "scroll": {
-       "cpuPercent": 22.6,
+       "cpuPercent": 16.0,
        "seconds": 30.1,
-       "rssMB": 283,
-       "ticks": 851,
-       "medianMs": 34,
-       "p99Ms": 52,
-       "maxMs": 54,
-       "over50Ms": 30,
+       "rssMB": 284,
+       "ticks": 871,
+       "medianMs": 40,
+       "p99Ms": 48,
+       "maxMs": 50,
+       "over50Ms": 0,
        "over100Ms": 0
       }
      },
      "latency": null,
+     "server": null,
      "openLargeMs": {
-      "median": 158,
-      "max": 167,
+      "median": 166,
+      "max": 168,
       "runs": [
-       167,
-       158,
-       155
+       166,
+       168,
+       154
       ]
      },
-     "startupSeconds": 2.9,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 3.16,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     }
    ]
   },
@@ -235,11 +238,11 @@
    "metrics": [
     {
      "metric": "phases.quiet.cpuPercent",
-     "median": 3.0,
+     "median": 1.6,
      "runs": [
-      3.2,
-      3.0,
-      2.6
+      1.6,
+      1.6,
+      1.6
      ],
      "max": 5.0,
      "passed": true
@@ -257,22 +260,22 @@
     },
     {
      "metric": "phases.quiet.wakeSeconds",
-     "median": 11.43,
+     "median": 15.53,
      "runs": [
-      11.43,
-      11.1,
-      18.35
+      15.53,
+      11.86,
+      17.5
      ],
      "max": 20,
      "passed": true
     },
     {
      "metric": "phases.quiet.fullReadSeconds",
-     "median": 5.24,
+     "median": 5.55,
      "runs": [
-      5.24,
-      5.2,
-      5.43
+      7.12,
+      5.55,
+      5.52
      ],
      "max": 8,
      "passed": true
@@ -290,44 +293,44 @@
     },
     {
      "metric": "phases.scroll.cpuPercent",
-     "median": 31.8,
+     "median": 30.1,
      "runs": [
-      31.7,
-      31.8,
-      31.8
+      32.6,
+      30.0,
+      30.1
      ],
      "max": 36,
      "passed": true
     },
     {
      "metric": "phases.scroll.over100Ms",
-     "median": 1,
+     "median": 0,
      "runs": [
       0,
-      1,
-      1
+      0,
+      0
      ],
      "max": 2,
      "passed": true
     },
     {
      "metric": "phases.scroll.maxMs",
-     "median": 101,
+     "median": 95,
      "runs": [
-      92,
-      101,
-      105
+      95,
+      97,
+      95
      ],
      "max": 200,
      "passed": true
     },
     {
      "metric": "phases.scroll.rssMB",
-     "median": 344,
+     "median": 341,
      "runs": [
-      343,
-      344,
-      344
+      342,
+      341,
+      341
      ],
      "max": 355,
      "passed": true
@@ -345,44 +348,44 @@
     },
     {
      "metric": "latency.attributeReadMs",
-     "median": 0.08,
+     "median": 0.07,
      "runs": [
+      0.1,
       0.07,
-      0.08,
-      0.09
+      0.07
      ],
      "max": 5,
      "passed": true
     },
     {
      "metric": "latency.attributeReadP95Ms",
-     "median": 0.11,
+     "median": 0.12,
      "runs": [
-      0.09,
-      0.11,
-      0.13
+      0.15,
+      0.12,
+      0.1
      ],
      "max": 25,
      "passed": true
     },
     {
      "metric": "latency.pressMs",
-     "median": 0.8,
+     "median": 0.9,
      "runs": [
-      1.5,
       0.5,
-      0.8
+      1.3,
+      0.9
      ],
      "max": 50,
      "passed": true
     },
     {
      "metric": "latency.offscreenCellMs",
-     "median": 0,
+     "median": 362,
      "runs": [
       0,
-      0,
-      0
+      362,
+      390
      ],
      "max": 1500,
      "passed": true
@@ -416,207 +419,210 @@
      "phases": {
       "quiet": {
        "wakeElements": 14618,
-       "wakeSeconds": 11.43,
-       "fullReadSeconds": 5.24,
+       "wakeSeconds": 15.53,
+       "fullReadSeconds": 7.12,
        "wakeReads": 3,
-       "cpuPercent": 3.2,
-       "seconds": 30.5,
+       "cpuPercent": 1.6,
+       "seconds": 30.4,
        "rssMB": 324
       },
       "idle": {
        "wakeElements": 14618,
-       "wakeSeconds": 11.94,
-       "fullReadSeconds": 5.8,
+       "wakeSeconds": 20.97,
+       "fullReadSeconds": 6.17,
        "wakeReads": 3,
-       "cpuPercent": 14.2,
+       "cpuPercent": 9.6,
        "seconds": 30.0,
-       "rssMB": 334,
-       "ticks": 765,
-       "medianMs": 37,
-       "p99Ms": 64,
-       "maxMs": 75,
-       "over50Ms": 138,
+       "rssMB": 333,
+       "ticks": 766,
+       "medianMs": 40.0,
+       "p99Ms": 60,
+       "maxMs": 74,
+       "over50Ms": 113,
        "over100Ms": 0
       },
       "scroll": {
        "wakeElements": 14618,
-       "wakeSeconds": 12.41,
-       "fullReadSeconds": 5.62,
+       "wakeSeconds": 14.64,
+       "fullReadSeconds": 7.12,
        "wakeReads": 3,
-       "cpuPercent": 31.7,
-       "seconds": 30.0,
-       "rssMB": 343,
-       "ticks": 707,
-       "medianMs": 41,
+       "cpuPercent": 32.6,
+       "seconds": 30.1,
+       "rssMB": 342,
+       "ticks": 712,
+       "medianMs": 42.0,
        "p99Ms": 86,
-       "maxMs": 92,
-       "over50Ms": 144,
+       "maxMs": 95,
+       "over50Ms": 149,
        "over100Ms": 0
       }
      },
      "latency": {
-      "pressMs": 1.5,
-      "pressMaxMs": 15.3,
+      "pressMs": 0.5,
+      "pressMaxMs": 10.1,
       "pressErrors": 0,
       "gridRows": 2000,
-      "gridRowsSliceMs": 0.1,
+      "gridRowsSliceMs": 34.0,
       "offscreenCellValue": "Row 1501",
       "offscreenCellMs": 0,
       "offscreenCellCorrect": 1,
       "gridSelectionReadable": true,
-      "attributeReadMs": 0.07,
-      "attributeReadP95Ms": 0.09
+      "attributeReadMs": 0.1,
+      "attributeReadP95Ms": 0.15
      },
+     "server": null,
      "openLargeMs": {
-      "median": 163,
-      "max": 168,
+      "median": 155,
+      "max": 160,
       "runs": [
-       163,
-       168,
-       150
+       160,
+       155,
+       152
       ]
      },
-     "startupSeconds": 2.94,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 3.16,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     },
     {
      "attempt": 2,
      "phases": {
       "quiet": {
        "wakeElements": 14618,
-       "wakeSeconds": 11.1,
-       "fullReadSeconds": 5.2,
+       "wakeSeconds": 11.86,
+       "fullReadSeconds": 5.55,
        "wakeReads": 3,
-       "cpuPercent": 3.0,
+       "cpuPercent": 1.6,
        "seconds": 30.4,
-       "rssMB": 325
+       "rssMB": 323
       },
       "idle": {
        "wakeElements": 14618,
-       "wakeSeconds": 11.1,
-       "fullReadSeconds": 5.17,
+       "wakeSeconds": 12.13,
+       "fullReadSeconds": 5.67,
        "wakeReads": 3,
-       "cpuPercent": 18.2,
+       "cpuPercent": 7.5,
        "seconds": 30.1,
-       "rssMB": 335,
-       "ticks": 789,
-       "medianMs": 36,
-       "p99Ms": 62,
-       "maxMs": 81,
-       "over50Ms": 104,
+       "rssMB": 331,
+       "ticks": 772,
+       "medianMs": 41.0,
+       "p99Ms": 60,
+       "maxMs": 88,
+       "over50Ms": 102,
        "over100Ms": 0
       },
       "scroll": {
        "wakeElements": 14618,
-       "wakeSeconds": 11.92,
-       "fullReadSeconds": 5.59,
+       "wakeSeconds": 12.26,
+       "fullReadSeconds": 5.74,
        "wakeReads": 3,
-       "cpuPercent": 31.8,
+       "cpuPercent": 30.0,
        "seconds": 30.1,
-       "rssMB": 344,
-       "ticks": 707,
+       "rssMB": 341,
+       "ticks": 729,
        "medianMs": 41,
-       "p99Ms": 90,
-       "maxMs": 101,
-       "over50Ms": 144,
-       "over100Ms": 1
+       "p99Ms": 85,
+       "maxMs": 97,
+       "over50Ms": 140,
+       "over100Ms": 0
       }
      },
      "latency": {
-      "pressMs": 0.5,
-      "pressMaxMs": 12.7,
+      "pressMs": 1.3,
+      "pressMaxMs": 9.9,
       "pressErrors": 0,
       "gridRows": 2000,
-      "gridRowsSliceMs": 1.1,
+      "gridRowsSliceMs": 0.1,
       "offscreenCellValue": "Row 1501",
-      "offscreenCellMs": 0,
+      "offscreenCellMs": 362,
       "offscreenCellCorrect": 1,
       "gridSelectionReadable": true,
-      "attributeReadMs": 0.08,
-      "attributeReadP95Ms": 0.11
+      "attributeReadMs": 0.07,
+      "attributeReadP95Ms": 0.12
      },
+     "server": null,
      "openLargeMs": {
-      "median": 154,
-      "max": 168,
+      "median": 139,
+      "max": 152,
       "runs": [
-       168,
-       154,
-       152
+       152,
+       135,
+       139
       ]
      },
-     "startupSeconds": 2.97,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 3.46,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     },
     {
      "attempt": 3,
      "phases": {
       "quiet": {
        "wakeElements": 14618,
-       "wakeSeconds": 18.35,
-       "fullReadSeconds": 5.43,
+       "wakeSeconds": 17.5,
+       "fullReadSeconds": 5.52,
        "wakeReads": 3,
-       "cpuPercent": 2.6,
-       "seconds": 30.3,
-       "rssMB": 325
+       "cpuPercent": 1.6,
+       "seconds": 30.1,
+       "rssMB": 323
       },
       "idle": {
        "wakeElements": 14618,
-       "wakeSeconds": 13.59,
-       "fullReadSeconds": 6.77,
+       "wakeSeconds": 12.03,
+       "fullReadSeconds": 5.65,
        "wakeReads": 3,
-       "cpuPercent": 7.8,
+       "cpuPercent": 7.5,
        "seconds": 30.1,
-       "rssMB": 335,
-       "ticks": 756,
-       "medianMs": 39.0,
-       "p99Ms": 61,
-       "maxMs": 83,
-       "over50Ms": 160,
+       "rssMB": 332,
+       "ticks": 781,
+       "medianMs": 40,
+       "p99Ms": 58,
+       "maxMs": 74,
+       "over50Ms": 84,
        "over100Ms": 0
       },
       "scroll": {
        "wakeElements": 14618,
-       "wakeSeconds": 12.62,
-       "fullReadSeconds": 5.69,
+       "wakeSeconds": 12.15,
+       "fullReadSeconds": 5.7,
        "wakeReads": 3,
-       "cpuPercent": 31.8,
-       "seconds": 30.1,
-       "rssMB": 344,
-       "ticks": 728,
-       "medianMs": 40.0,
-       "p99Ms": 87,
-       "maxMs": 105,
-       "over50Ms": 140,
-       "over100Ms": 1
+       "cpuPercent": 30.1,
+       "seconds": 30.0,
+       "rssMB": 341,
+       "ticks": 725,
+       "medianMs": 41,
+       "p99Ms": 85,
+       "maxMs": 95,
+       "over50Ms": 135,
+       "over100Ms": 0
       }
      },
      "latency": {
-      "pressMs": 0.8,
-      "pressMaxMs": 20.1,
+      "pressMs": 0.9,
+      "pressMaxMs": 4.4,
       "pressErrors": 0,
       "gridRows": 2000,
-      "gridRowsSliceMs": 3.9,
+      "gridRowsSliceMs": 0.1,
       "offscreenCellValue": "Row 1501",
-      "offscreenCellMs": 0,
+      "offscreenCellMs": 390,
       "offscreenCellCorrect": 1,
       "gridSelectionReadable": true,
-      "attributeReadMs": 0.09,
-      "attributeReadP95Ms": 0.13
+      "attributeReadMs": 0.07,
+      "attributeReadP95Ms": 0.1
      },
+     "server": null,
      "openLargeMs": {
-      "median": 188,
-      "max": 205,
+      "median": 183,
+      "max": 198,
       "runs": [
-       205,
+       198,
        183,
-       188
+       181
       ]
      },
-     "startupSeconds": 2.69,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 2.97,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     }
    ]
   },
@@ -627,11 +633,11 @@
    "metrics": [
     {
      "metric": "phases.quiet.cpuPercent",
-     "median": 3.0,
+     "median": 1.5,
      "runs": [
-      3.0,
-      3.6,
-      2.7
+      1.4,
+      1.5,
+      1.8
      ],
      "max": 5.0,
      "passed": true
@@ -649,22 +655,22 @@
     },
     {
      "metric": "phases.quiet.wakeSeconds",
-     "median": 19.45,
+     "median": 18.36,
      "runs": [
-      19.78,
-      11.35,
-      19.45
+      11.67,
+      18.53,
+      18.36
      ],
      "max": 20,
      "passed": true
     },
     {
      "metric": "phases.quiet.fullReadSeconds",
-     "median": 6.28,
+     "median": 5.87,
      "runs": [
-      6.87,
-      5.03,
-      6.28
+      5.37,
+      5.93,
+      5.87
      ],
      "max": 8,
      "passed": true
@@ -682,11 +688,11 @@
     },
     {
      "metric": "phases.scroll.cpuPercent",
-     "median": 28.6,
+     "median": 26.9,
      "runs": [
-      27.9,
-      28.6,
-      29.4
+      26.5,
+      26.9,
+      26.9
      ],
      "max": 36,
      "passed": true
@@ -704,11 +710,11 @@
     },
     {
      "metric": "phases.scroll.maxMs",
-     "median": 85,
+     "median": 81,
      "runs": [
-      83,
-      85,
-      85
+      76,
+      81,
+      83
      ],
      "max": 200,
      "passed": true
@@ -717,9 +723,9 @@
      "metric": "phases.scroll.rssMB",
      "median": 312,
      "runs": [
-      321,
       312,
-      311
+      312,
+      321
      ],
      "max": 355,
      "passed": true
@@ -737,9 +743,9 @@
     },
     {
      "metric": "latency.attributeReadMs",
-     "median": 0.09,
+     "median": 0.07,
      "runs": [
-      0.1,
+      0.07,
       0.07,
       0.09
      ],
@@ -750,9 +756,9 @@
      "metric": "latency.attributeReadP95Ms",
      "median": 0.11,
      "runs": [
-      0.13,
-      0.08,
-      0.11
+      0.1,
+      0.11,
+      0.12
      ],
      "max": 25,
      "passed": true
@@ -761,8 +767,8 @@
      "metric": "latency.pressMs",
      "median": 0.6,
      "runs": [
-      1.9,
       0.6,
+      1.5,
       0.6
      ],
      "max": 50,
@@ -770,10 +776,10 @@
     },
     {
      "metric": "latency.offscreenCellMs",
-     "median": 227,
+     "median": 0,
      "runs": [
-      227,
-      403,
+      0,
+      389,
       0
      ],
      "max": 1500,
@@ -808,207 +814,426 @@
      "phases": {
       "quiet": {
        "wakeElements": 14618,
-       "wakeSeconds": 19.78,
-       "fullReadSeconds": 6.87,
+       "wakeSeconds": 11.67,
+       "fullReadSeconds": 5.37,
        "wakeReads": 3,
-       "cpuPercent": 3.0,
-       "seconds": 30.4,
-       "rssMB": 305
+       "cpuPercent": 1.4,
+       "seconds": 30.1,
+       "rssMB": 315
       },
       "idle": {
        "wakeElements": 14618,
-       "wakeSeconds": 12.53,
-       "fullReadSeconds": 5.74,
+       "wakeSeconds": 11.36,
+       "fullReadSeconds": 5.37,
        "wakeReads": 3,
-       "cpuPercent": 18.0,
-       "seconds": 30.0,
-       "rssMB": 318,
-       "ticks": 780,
-       "medianMs": 36.0,
-       "p99Ms": 62,
-       "maxMs": 83,
-       "over50Ms": 133,
+       "cpuPercent": 7.6,
+       "seconds": 30.1,
+       "rssMB": 310,
+       "ticks": 765,
+       "medianMs": 41,
+       "p99Ms": 60,
+       "maxMs": 75,
+       "over50Ms": 113,
        "over100Ms": 0
       },
       "scroll": {
        "wakeElements": 14618,
-       "wakeSeconds": 15.76,
-       "fullReadSeconds": 7.58,
+       "wakeSeconds": 16.94,
+       "fullReadSeconds": 5.42,
        "wakeReads": 3,
-       "cpuPercent": 27.9,
+       "cpuPercent": 26.5,
        "seconds": 30.1,
-       "rssMB": 321,
-       "ticks": 744,
-       "medianMs": 41.0,
-       "p99Ms": 75,
-       "maxMs": 83,
-       "over50Ms": 132,
+       "rssMB": 312,
+       "ticks": 755,
+       "medianMs": 42,
+       "p99Ms": 73,
+       "maxMs": 76,
+       "over50Ms": 118,
        "over100Ms": 0
       }
      },
      "latency": {
-      "pressMs": 1.9,
-      "pressMaxMs": 20.9,
+      "pressMs": 0.6,
+      "pressMaxMs": 8.9,
       "pressErrors": 0,
       "gridRows": 2000,
-      "gridRowsSliceMs": 0.2,
+      "gridRowsSliceMs": 0.1,
       "offscreenCellValue": "Row 1501",
-      "offscreenCellMs": 227,
+      "offscreenCellMs": 0,
       "offscreenCellCorrect": 1,
       "gridSelectionReadable": true,
-      "attributeReadMs": 0.1,
-      "attributeReadP95Ms": 0.13
+      "attributeReadMs": 0.07,
+      "attributeReadP95Ms": 0.1
      },
+     "server": null,
      "openLargeMs": {
-      "median": 196,
-      "max": 197,
+      "median": 195,
+      "max": 199,
       "runs": [
-       196,
-       197,
-       190
+       195,
+       199,
+       193
       ]
      },
-     "startupSeconds": 3.47,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 3.76,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     },
     {
      "attempt": 2,
      "phases": {
       "quiet": {
        "wakeElements": 14618,
-       "wakeSeconds": 11.35,
-       "fullReadSeconds": 5.03,
+       "wakeSeconds": 18.53,
+       "fullReadSeconds": 5.93,
        "wakeReads": 3,
-       "cpuPercent": 3.6,
-       "seconds": 30.4,
-       "rssMB": 304
+       "cpuPercent": 1.5,
+       "seconds": 30.3,
+       "rssMB": 306
       },
       "idle": {
        "wakeElements": 14618,
-       "wakeSeconds": 11.0,
-       "fullReadSeconds": 5.0,
+       "wakeSeconds": 18.69,
+       "fullReadSeconds": 5.96,
        "wakeReads": 3,
-       "cpuPercent": 15.9,
+       "cpuPercent": 11.1,
        "seconds": 30.0,
-       "rssMB": 308,
-       "ticks": 777,
-       "medianMs": 37,
-       "p99Ms": 63,
-       "maxMs": 66,
-       "over50Ms": 121,
+       "rssMB": 314,
+       "ticks": 773,
+       "medianMs": 38,
+       "p99Ms": 59,
+       "maxMs": 65,
+       "over50Ms": 129,
        "over100Ms": 0
       },
       "scroll": {
        "wakeElements": 14618,
-       "wakeSeconds": 10.83,
-       "fullReadSeconds": 5.06,
+       "wakeSeconds": 12.91,
+       "fullReadSeconds": 6.05,
        "wakeReads": 3,
-       "cpuPercent": 28.6,
+       "cpuPercent": 26.9,
        "seconds": 30.1,
        "rssMB": 312,
-       "ticks": 745,
-       "medianMs": 41,
+       "ticks": 756,
+       "medianMs": 41.0,
        "p99Ms": 74,
-       "maxMs": 85,
-       "over50Ms": 146,
+       "maxMs": 81,
+       "over50Ms": 151,
        "over100Ms": 0
       }
      },
      "latency": {
-      "pressMs": 0.6,
-      "pressMaxMs": 13.2,
+      "pressMs": 1.5,
+      "pressMaxMs": 15.2,
       "pressErrors": 0,
       "gridRows": 2000,
-      "gridRowsSliceMs": 0.1,
+      "gridRowsSliceMs": 0.4,
       "offscreenCellValue": "Row 1501",
-      "offscreenCellMs": 403,
+      "offscreenCellMs": 389,
       "offscreenCellCorrect": 1,
       "gridSelectionReadable": true,
       "attributeReadMs": 0.07,
-      "attributeReadP95Ms": 0.08
+      "attributeReadP95Ms": 0.11
      },
+     "server": null,
      "openLargeMs": {
-      "median": 192,
-      "max": 196,
+      "median": 213,
+      "max": 232,
       "runs": [
-       189,
-       196,
-       192
+       202,
+       232,
+       213
       ]
      },
-     "startupSeconds": 2.71,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 3.21,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     },
     {
      "attempt": 3,
      "phases": {
       "quiet": {
        "wakeElements": 14618,
-       "wakeSeconds": 19.45,
-       "fullReadSeconds": 6.28,
+       "wakeSeconds": 18.36,
+       "fullReadSeconds": 5.87,
        "wakeReads": 3,
-       "cpuPercent": 2.7,
-       "seconds": 30.3,
-       "rssMB": 314
+       "cpuPercent": 1.8,
+       "seconds": 30.4,
+       "rssMB": 312
       },
       "idle": {
        "wakeElements": 14618,
-       "wakeSeconds": 13.76,
-       "fullReadSeconds": 6.4,
+       "wakeSeconds": 19.0,
+       "fullReadSeconds": 6.09,
        "wakeReads": 3,
-       "cpuPercent": 16.6,
+       "cpuPercent": 8.1,
        "seconds": 30.1,
-       "rssMB": 309,
-       "ticks": 763,
-       "medianMs": 38,
-       "p99Ms": 63,
-       "maxMs": 69,
-       "over50Ms": 125,
+       "rssMB": 310,
+       "ticks": 753,
+       "medianMs": 42,
+       "p99Ms": 59,
+       "maxMs": 66,
+       "over50Ms": 124,
        "over100Ms": 0
       },
       "scroll": {
        "wakeElements": 14618,
-       "wakeSeconds": 15.02,
-       "fullReadSeconds": 7.15,
+       "wakeSeconds": 18.56,
+       "fullReadSeconds": 6.02,
        "wakeReads": 3,
-       "cpuPercent": 29.4,
+       "cpuPercent": 26.9,
        "seconds": 30.1,
-       "rssMB": 311,
-       "ticks": 743,
-       "medianMs": 41,
-       "p99Ms": 73,
-       "maxMs": 85,
-       "over50Ms": 151,
+       "rssMB": 321,
+       "ticks": 742,
+       "medianMs": 41.0,
+       "p99Ms": 70,
+       "maxMs": 83,
+       "over50Ms": 154,
        "over100Ms": 0
       }
      },
      "latency": {
       "pressMs": 0.6,
-      "pressMaxMs": 7.1,
+      "pressMaxMs": 8.6,
       "pressErrors": 0,
       "gridRows": 2000,
-      "gridRowsSliceMs": 5.2,
+      "gridRowsSliceMs": 0.1,
       "offscreenCellValue": "Row 1501",
       "offscreenCellMs": 0,
       "offscreenCellCorrect": 1,
       "gridSelectionReadable": true,
       "attributeReadMs": 0.09,
-      "attributeReadP95Ms": 0.11
+      "attributeReadP95Ms": 0.12
      },
+     "server": null,
      "openLargeMs": {
-      "median": 182,
-      "max": 183,
+      "median": 195,
+      "max": 197,
       "runs": [
-       181,
-       183,
-       182
+       195,
+       197,
+       183
       ]
      },
-     "startupSeconds": 2.95,
-     "nativeSha256": "4f03c27cff58edc0dc65fc4d4da410ebc9f3b95f3f3fec1ac707dcc9aa27dc44",
-     "componentSha256": "1403cdb666ff3172eb486c89b89f9eb978d2aa0deb51e88ba82377ba0e707889"
+     "startupSeconds": 3.23,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
+    }
+   ]
+  },
+  "active-server-list": {
+   "variant": "server-list",
+   "wake": true,
+   "passed": true,
+   "metrics": [
+    {
+     "metric": "server.dormant.listReads",
+     "median": 0,
+     "runs": [
+      0,
+      0,
+      0
+     ],
+     "max": 0,
+     "passed": true
+    },
+    {
+     "metric": "server.active.listReads",
+     "median": 0,
+     "runs": [
+      0,
+      0,
+      0
+     ],
+     "max": 0,
+     "passed": true
+    },
+    {
+     "metric": "server.active.checks",
+     "median": 6,
+     "runs": [
+      6,
+      6,
+      6
+     ],
+     "min": 5,
+     "passed": true
+    },
+    {
+     "metric": "server.active.maxPerCheck",
+     "median": 9,
+     "runs": [
+      9,
+      9,
+      9
+     ],
+     "max": 9,
+     "passed": true
+    },
+    {
+     "metric": "server.active.betweenChecks",
+     "median": 0,
+     "runs": [
+      0,
+      0,
+      0
+     ],
+     "max": 0,
+     "passed": true
+    },
+    {
+     "metric": "server.active.wakeElements",
+     "median": 3519,
+     "runs": [
+      3519,
+      3519,
+      3519
+     ],
+     "min": 3000,
+     "passed": true
+    }
+   ],
+   "runs": [
+    {
+     "attempt": 1,
+     "phases": null,
+     "latency": null,
+     "server": {
+      "rows": 500,
+      "seconds": 180,
+      "compiled": true,
+      "intel": false,
+      "dormant": {
+       "cpuPercent": 1.7,
+       "requests": 0,
+       "checks": 0,
+       "maxPerCheck": 0,
+       "betweenChecks": 0,
+       "processes": 0,
+       "listReads": 0,
+       "kinds": {}
+      },
+      "active": {
+       "wakeElements": 3519,
+       "wakeSeconds": 3.93,
+       "fullReadSeconds": 1.27,
+       "wakeReads": 5,
+       "cpuPercent": 2.1,
+       "requests": 53,
+       "checks": 6,
+       "maxPerCheck": 9,
+       "betweenChecks": 0,
+       "processes": 1,
+       "listReads": 0,
+       "kinds": {
+        "srv4 97": 5,
+        "srv4 37": 6,
+        "srv4 27": 12,
+        "srv4 35": 6,
+        "srv4 34": 18,
+        "dbmg 14018": 6
+       }
+      },
+      "extraRequests": 53
+     },
+     "openLargeMs": null,
+     "startupSeconds": null,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
+    },
+    {
+     "attempt": 2,
+     "phases": null,
+     "latency": null,
+     "server": {
+      "rows": 500,
+      "seconds": 180,
+      "compiled": true,
+      "intel": false,
+      "dormant": {
+       "cpuPercent": 1.6,
+       "requests": 0,
+       "checks": 0,
+       "maxPerCheck": 0,
+       "betweenChecks": 0,
+       "processes": 0,
+       "listReads": 0,
+       "kinds": {}
+      },
+      "active": {
+       "wakeElements": 3519,
+       "wakeSeconds": 4.13,
+       "fullReadSeconds": 1.35,
+       "wakeReads": 5,
+       "cpuPercent": 1.5,
+       "requests": 53,
+       "checks": 6,
+       "maxPerCheck": 9,
+       "betweenChecks": 0,
+       "processes": 1,
+       "listReads": 0,
+       "kinds": {
+        "srv4 97": 5,
+        "srv4 37": 6,
+        "srv4 27": 12,
+        "srv4 35": 6,
+        "srv4 34": 18,
+        "dbmg 14018": 6
+       }
+      },
+      "extraRequests": 53
+     },
+     "openLargeMs": null,
+     "startupSeconds": null,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
+    },
+    {
+     "attempt": 3,
+     "phases": null,
+     "latency": null,
+     "server": {
+      "rows": 500,
+      "seconds": 180,
+      "compiled": true,
+      "intel": false,
+      "dormant": {
+       "cpuPercent": 1.4,
+       "requests": 0,
+       "checks": 0,
+       "maxPerCheck": 0,
+       "betweenChecks": 0,
+       "processes": 0,
+       "listReads": 0,
+       "kinds": {}
+      },
+      "active": {
+       "wakeElements": 3519,
+       "wakeSeconds": 3.7,
+       "fullReadSeconds": 1.25,
+       "wakeReads": 4,
+       "cpuPercent": 1.7,
+       "requests": 53,
+       "checks": 6,
+       "maxPerCheck": 9,
+       "betweenChecks": 0,
+       "processes": 1,
+       "listReads": 0,
+       "kinds": {
+        "srv4 97": 5,
+        "srv4 37": 6,
+        "srv4 27": 12,
+        "srv4 35": 6,
+        "srv4 34": 18,
+        "dbmg 14018": 6
+       }
+      },
+      "extraRequests": 53
+     },
+     "openLargeMs": null,
+     "startupSeconds": null,
+     "nativeSha256": "5e61ec0a1feeced5f21db8d6e492b64442343866ed5d2a032317d0a8b2fd88e3",
+     "componentSha256": "b3ee9b040d591d929551400a5c195f141284cd14bbfa8b5fd2dbcb1bd6727d01"
     }
    ]
   }

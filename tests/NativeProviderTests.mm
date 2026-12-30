@@ -14,6 +14,7 @@
 #import "GenericForms.h"
 #import "FormCatalog.h"
 #import "Activation.h"
+#import "LightAnswers.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <cstdio>
@@ -2399,6 +2400,382 @@ static void TabSemanticsTest(void) {
 
 // A process starts dormant, wakes when a client reads a window's contents, and not when one
 // reads only the window, as window managers do. Off never wakes.
+// A project's folder with these forms: "Forms/Name" or "TableForms/1/Name".
+static NSString *ProjectWithForms(NSDictionary<NSString *, NSDictionary *> *forms) {
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    for (NSString *key in forms) {
+        NSString *folder = [NSString stringWithFormat:@"%@/Project/Sources/%@", root, key];
+        [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        [[NSJSONSerialization dataWithJSONObject:forms[key] options:0 error:nil] writeToFile:[folder stringByAppendingPathComponent:@"form.4DForm"] atomically:YES];
+    }
+    return [root stringByAppendingPathComponent:@"Project/Test.4DProject"];
+}
+
+// 4D's records of a form, as far as focus needs them: its pages, the objects on each and the form
+// a subform shows.
+struct AXBTestEntry { struct AXBTestEntry **next; void *object; uint8_t kind; char reserved[23]; struct AXBTestName *name; };
+static void *TestRecord(void *form, NSArray *entries, void **shown, struct AXBTestEntry ***handles) {
+    char *pages = (char *)calloc(1, 0x200);
+    char **held = (char **)calloc(1, sizeof *held); *held = pages;
+    *(char ***)((char *)form + 0xa8) = held;
+    struct AXBTestEntry **next = NULL;
+    for (NSInteger i = (NSInteger)entries.count - 1; i >= 0; i--) {
+        struct AXBTestEntry *entry = (struct AXBTestEntry *)calloc(1, sizeof *entry);
+        NSString *text = entries[(NSUInteger)i];
+        unichar *characters = (unichar *)calloc(text.length + 1, sizeof(unichar)); [text getCharacters:characters range:NSMakeRange(0, text.length)];
+        struct AXBTestName *name = (struct AXBTestName *)calloc(1, sizeof *name); name->characters = characters; name->length = (int32_t)text.length;
+        char *object = (char *)calloc(1, 0x400);
+        entry->name = name; entry->object = object; entry->next = next; entry->kind = shown[i] ? 0x0b : 0;
+        if (shown[i]) *(void **)(object + 0x2a0) = shown[i];
+        next = (struct AXBTestEntry **)calloc(1, sizeof *next); *next = entry;
+        handles[i] = next;
+    }
+    *(struct AXBTestEntry ***)(pages + 0x90) = next;
+    return form;
+}
+
+// Two subforms show the same form, so the field with the focus is not told by its name.
+static void LightFocusTest(NSWindow *window, NSView *view) {
+    if (!window.isKeyWindow) { printf("SKIP: focus in subforms (the test window is not key)\n"); return; }
+    struct AXBTestEntry **ones[1], **twos[1], **roots[2];
+    void *none[1] = {NULL}, *one = calloc(1, 0x200), *two = calloc(1, 0x200);
+    TestRecord(one, @[@"line"], none, ones); TestRecord(two, @[@"line"], none, twos);
+    // The record the view keeps, and its form further in, at an offset its table gives.
+    char *kept = (char *)calloc(1, 0x600);
+    int64_t *table = (int64_t *)calloc(8, sizeof *table); table[1] = 0x360;
+    *(int64_t **)kept = table + 4;
+    void *shown[2] = {one, two};
+    TestRecord(kept + 0x360, @[@"part", @"partTwo"], shown, roots);
+    XMacNSView_saisierec *saisie = [[XMacNSView_saisierec alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+    saisie.record = (struct AXBTestRecord *)kept;
+    [window.contentView addSubview:saisie];
+    AXBTestTextClient *client = [[AXBTestTextClient alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+    [window.contentView addSubview:client]; [window makeFirstResponder:client];
+    unsigned int version = AXBHostVersion();
+    auto focused = [&](struct AXBTestEntry **handle) { *(struct AXBTestEntry ***)(kept + 0x260) = handle; usleep(30000); return (id)AXBLightFocusedElement(); };
+
+    AXBHooksConfigure(0x2008);
+    id first = focused(ones[0]);
+    Check([[first accessibilityIdentifier] isEqual:@"axb/customer.main/part/line"] && [[first accessibilityValue] isEqual:@"Hopper"], "of two fields with one name, 4D's record tells which has the focus");
+    id other = focused(twos[0]);
+    Check([[other accessibilityIdentifier] isEqual:@"axb/customer.main/partTwo/line"] && [[other accessibilityValue] isEqual:@""], "moving to the same field of the other subform is a change of focus, also when it is empty");
+    Check([[focused(ones[0]) accessibilityIdentifier] isEqual:@"axb/customer.main/part/line"], "and so is moving back");
+    Check(focused(roots[0]) == nil, "a subform with the focus, none of its fields open, is not given as the focused element");
+
+    // Another version of 4D: only the caret tells.
+    AXBHooksConfigure(0x2100);
+    NSRect (^line)(CGFloat) = ^NSRect(CGFloat x) { return [window convertRectToScreen:[view convertRect:NSMakeRect(x, NSHeight(view.bounds) - 200 - 5 - 18 - 3, 1, 24) toView:nil]]; };
+    client.caret = line(150 + 60);
+    Check([[focused(twos[0]) accessibilityIdentifier] isEqual:@"axb/customer.main/partTwo/line"], "without the record, a caret taller than its field tells which has the focus");
+    client.caret = line(20 + 60);
+    Check([[focused(ones[0]) accessibilityIdentifier] isEqual:@"axb/customer.main/part/line"], "in either subform");
+    client.caret = NSMakeRect(0, 0, 1, 1);
+    Check(focused(ones[0]) == nil, "and a caret in neither gives no answer, not a guess");
+    AXBHooksConfigure(version);
+    [client removeFromSuperview]; [saisie removeFromSuperview];
+}
+
+// A list whose first column has no title, drawn with a given set of lines between its titles.
+static void LightColumnsTest(NSView *(^show)(NSWindow *), CGFloat height) {
+    NSWindow *window = Window(@"AXB light columns");
+    NSView *view = show(window);
+    CALayer *context = view.layer.sublayers.lastObject;
+    MessageLayer(context, @"cardsTitle", NSMakeRect(20, height - 27, 60, 17), @[@"Cards"]);
+    CALayer *rows = MessageLayer(context, @"cardRows", NSMakeRect(15, height - 40 - 96 - 5, 310, 106), nil);
+    auto draw = [&](NSArray<NSNumber *> *lines, NSArray<NSArray *> *titles) {
+        CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+        CGContextRef paint = CGBitmapContextCreate(NULL, 310, 106, 8, 0, gray, kCGImageAlphaNone);
+        CGContextSetGrayFillColor(paint, 0.95, 1); CGContextFillRect(paint, CGRectMake(0, 0, 310, 106));
+        CGContextSetGrayFillColor(paint, 0.6, 1);
+        for (NSNumber *x in lines) CGContextFillRect(paint, CGRectMake(x.doubleValue, 0, 1, 106));
+        CGImageRef image = CGBitmapContextCreateImage(paint);
+        rows.contents = (__bridge id)image;
+        CGImageRelease(image); CGContextRelease(paint); CGColorSpaceRelease(gray);
+        NSMutableArray *texts = [NSMutableArray new], *origins = [NSMutableArray new];
+        NSMutableDictionary *boxes = [NSMutableDictionary new];
+        for (NSArray *title in titles) {
+            boxes[@(texts.count)] = [NSValue valueWithRect:NSMakeRect([title[1] doubleValue], 6, 30, 14)];
+            [texts addObject:title[0]]; [origins addObject:[NSValue valueWithPoint:NSMakePoint([title[1] doubleValue], 13)]];
+        }
+        for (int row = 0; row < 3; row++) { [texts addObject:@"Ada"]; [origins addObject:[NSValue valueWithPoint:NSMakePoint(40, 36 + 20 * row)]]; }
+        AXBDrawnTextRecordForTesting(rows, texts);
+        AXBDrawnTextRecordOriginsForTesting(rows, origins);
+        AXBDrawnTextRecordThemedBoxesForTesting(rows, boxes);
+    };
+    // The column named at a point of the second row; empty when only the list answers.
+    NSString *(^column)(CGFloat) = ^NSString *(CGFloat x) {
+        NSString *found = [AXBLightElementAtPoint([window convertPointToScreen:[view convertPoint:NSMakePoint(15 + x, height - 35 - 52) toView:nil]]) accessibilityIdentifier];
+        return [found containsString:@"/cell/"] || [found containsString:@"/visible/"] ? found.lastPathComponent : @"";
+    };
+    NSArray *titles = @[@[@"Holder", @50], @[@"Kind", @130], @[@"Bank", @190]];
+    unsigned int version = AXBHostVersion();
+    AXBHooksConfigure(0x2100);
+    draw(@[@31, @121, @181, @241], titles);
+    Check([column(15) isEqual:@"gap"] && [column(60) isEqual:@"holder"] && [column(150) isEqual:@"kind"], "without 4D's record, columns drawn as they are defined are named");
+    draw(@[@121, @181, @241], titles);
+    Check(!column(15).length && !column(60).length && !column(150).length, "a line that was not found leaves every column unnamed, rather than one taken for its neighbour");
+    draw(@[@31, @91, @181, @241], titles);
+    Check(!column(60).length && !column(150).length, "as many lines in other places name none either");
+
+    // The same list with 4D's record of its columns.
+    struct AXBTestEntry **entries[1];
+    void *none[1] = {NULL};
+    char *kept = (char *)calloc(1, 0x600);
+    int64_t *table = (int64_t *)calloc(8, sizeof *table); table[1] = 0x360;
+    *(int64_t **)kept = table + 4;
+    TestRecord(kept + 0x360, @[@"cardRows"], none, entries);
+    char *object = (char *)(*entries[0])->object, *grid = (char *)calloc(1, 0x300), *node = (char *)calloc(1, 0x40), *pane = (char *)calloc(1, 0x400), *frame = (char *)calloc(1, 0x300);
+    *(char **)(object + 0x240) = grid; *(char **)(grid + 0x230) = node; *(char **)(node + 0x18) = pane; *(char **)(pane + 0x2b8) = frame;
+    *(uint16_t *)(pane + 0x3ae) = 1; *(uint16_t *)(pane + 0x3b0) = 1;
+    *(double *)(frame + 0x90) = 17;
+    auto record = [&](NSArray<NSArray *> *columns) {
+        char **list = (char **)calloc(columns.count, sizeof *list);
+        for (NSUInteger i = 0; i < columns.count; i++) {
+            NSString *name = columns[i][0];
+            unichar *characters = (unichar *)calloc(name.length + 1, sizeof(unichar)); [name getCharacters:characters range:NSMakeRange(0, name.length)];
+            list[i] = (char *)calloc(1, 0x100);
+            *(int16_t *)(list[i] + 0xc) = [columns[i][1] shortValue]; *(uint8_t *)(list[i] + 0x14) = [columns[i][2] boolValue];
+            *(unichar **)(list[i] + 0x78) = characters; *(int32_t *)(list[i] + 0x80) = (int32_t)name.length;
+        }
+        *(char ***)(grid + 0x268) = list; *(char ***)(grid + 0x270) = list + columns.count;
+        usleep(30000);
+    };
+    XMacNSView_saisierec *saisie = [[XMacNSView_saisierec alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+    saisie.record = (struct AXBTestRecord *)kept;
+    [window.contentView addSubview:saisie];
+    AXBHooksConfigure(0x2008);
+    draw(@[@121, @181, @241], titles);
+    record(@[@[@"gap", @25, @YES], @[@"holder", @90, @YES], @[@"kind", @60, @YES], @[@"bank", @60, @YES], @[@"", @0, @NO]]);
+    Check([column(15) isEqual:@"gap"] && [column(60) isEqual:@"holder"] && [column(150) isEqual:@"kind"], "4D's record names every column, also where a line was not found");
+    // The columns' edges are 25 and 115 points in from the list's own, which is 5 into its layer.
+    Check([column(29) isEqual:@"gap"] && !column(30).length && [column(31) isEqual:@"holder"] && [column(119) isEqual:@"holder"] && !column(120).length && [column(121) isEqual:@"kind"],
+          "a column is named up to its edges, and on an edge neither is");
+    // What a point of the second column answers with, down from the list's titles.
+    NSString *(^place)(CGFloat) = ^NSString *(CGFloat y) {
+        NSString *found = [AXBLightElementAtPoint([window convertPointToScreen:[view convertPoint:NSMakePoint(15 + 60, height - 35 - 5 - y) toView:nil]]) accessibilityIdentifier];
+        NSArray *parts = [found componentsSeparatedByString:@"/"];
+        return [found containsString:@"/header/"] ? @"header" : [found containsString:@"/cell/"] ? parts[parts.count - 2] : @"";
+    };
+    Check([place(15) isEqual:@"header"] && !place(17).length && [place(19) isEqual:@"1"], "between the titles and the first row, neither is named");
+    Check([place(35) isEqual:@"1"] && !place(37).length && [place(39) isEqual:@"2"], "nor is either row on the edge between two");
+    record(@[@[@"gap", @25, @NO], @[@"kind", @60, @YES], @[@"holder", @140, @YES], @[@"bank", @60, @YES]]);
+    draw(@[@66, @206, @266], @[@[@"Kind", @10], @[@"Holder", @100], @[@"Bank", @215]]);
+    Check([column(15) isEqual:@"kind"] && [column(150) isEqual:@"holder"] && [column(230) isEqual:@"bank"], "a column hidden, moved or resized since is named as it is now");
+    *(double *)(frame + 0x228) = 60;
+    draw(@[@146, @206], @[@[@"Holder", @40], @[@"Bank", @155]]);
+    usleep(30000);
+    Check([column(15) isEqual:@"holder"] && [column(170) isEqual:@"bank"], "so is one scrolled sideways");
+    *(double *)(frame + 0x88) = 60;
+    usleep(30000);
+    Check(!column(15).length && !column(170).length, "beside columns that do not scroll, none is named");
+    *(double *)(frame + 0x228) = 0; *(double *)(frame + 0x88) = 0;
+    draw(@[@31, @121, @181, @241], titles);
+    usleep(30000);
+    Check(!column(15).length && !column(60).length && !column(150).length, "where the drawn titles do not agree with the record, none is named");
+    AXBHooksConfigure(version);
+    [saisie removeFromSuperview];
+    [window close];
+}
+
+static void LightAnswersTest(void) {
+    AXBActivationSetActiveForTesting(NO);
+    auto object = [](NSString *type, CGFloat left, CGFloat top, CGFloat width, CGFloat height, NSDictionary *more) {
+        NSMutableDictionary *info = [@{@"type": type, @"left": @(left), @"top": @(top), @"width": @(width), @"height": @(height)} mutableCopy];
+        [info addEntriesFromDictionary:more ?: @{}];
+        return info;
+    };
+    NSDictionary *objects = @{
+        @"back": object(@"rectangle", 0, 0, 400, 300, nil),
+        @"labelName": object(@"text", 20, 50, 60, 17, @{@"text": @"Name:"}),
+        @"inputName": object(@"input", 90, 50, 200, 18, @{@"placeholder": @"Full name"}),
+        @"PasswordFld": object(@"input", 90, 80, 200, 18, nil),
+        @"Code": object(@"input", 90, 110, 200, 18, nil),
+        @"Button1": object(@"button", 20, 150, 24, 24, nil),
+        @"btnEscape": object(@"button", 60, 150, 24, 24, @{@"display": @NO}),
+        @"btn/Odd": object(@"button", 100, 150, 24, 24, @{@"axb": @{@"label": @"Odd one", @"automationKey": @"odd"}}),
+        @"part": object(@"subform", 20, 200, 110, 40, @{@"detailForm": @"Part", @"axb": @{@"automationKey": @"part_key"}}),
+        @"partTwo": object(@"subform", 150, 200, 110, 40, @{@"detailForm": @"Part"})};
+    NSDictionary *form = @{@"axb": @{@"automationKey": @"customer.main"}, @"pages": @[@{@"objects": objects}]};
+    NSDictionary *part = @{@"pages": @[@{@"objects": @{@"btnGo": object(@"button", 5, 5, 40, 24, @{@"text": @"Go"}), @"line": object(@"input", 50, 5, 50, 18, nil)}}]};
+    NSDictionary *order = @{@"pages": @[@{@"objects": @{@"orderTitle": object(@"text", 20, 10, 60, 17, @{@"text": @"Order"}), @"lines": object(@"listbox", 20, 40, 300, 96, @{@"headerHeight": @"1em", @"columns": @[
+        @{@"name": @"item", @"header": @{@"text": @"Item"}, @"width": @160}, @{@"name": @"ship", @"header": @{@"text": @"Ship"}, @"width": @60, @"controlType": @"checkbox", @"dataSourceTypeHint": @"boolean"},
+        @{@"name": @"count", @"header": @{@"text": @"Count"}, @"width": @60}]})}}]};
+    NSDictionary *cards = @{@"pages": @[@{@"objects": @{@"cardsTitle": object(@"text", 20, 10, 60, 17, @{@"text": @"Cards"}), @"cardRows": object(@"listbox", 20, 40, 300, 96, @{@"headerHeight": @"17px", @"columns": @[
+        @{@"name": @"gap", @"width": @25}, @{@"name": @"holder", @"header": @{@"text": @"Holder"}, @"width": @90}, @{@"name": @"kind", @"header": @{@"text": @"Kind"}, @"width": @60}, @{@"name": @"bank", @"header": @{@"text": @"Bank"}, @"width": @60}]})}}]};
+    // Forms with the same objects: two differ in a list's columns, the third in where it puts the list.
+    auto pair = [&](CGFloat top, NSArray<NSString *> *titles, NSString *label) {
+        NSMutableArray *columns = [NSMutableArray new];
+        for (NSString *title in titles) [columns addObject:@{@"name": title.lowercaseString, @"header": @{@"text": title}, @"width": @100}];
+        return @{@"pages": @[@{@"objects": @{@"pairText": object(@"input", 20, 20, 100, 17, @{@"axb": @{@"label": label}}), @"pairRows": object(@"listbox", 20, top, 300, 96, @{@"columns": columns})}}]};
+    };
+    // Two forms only their names tell apart.
+    NSDictionary *twin = @{@"pages": @[@{@"objects": @{@"a": object(@"button", 10, 10, 50, 20, nil), @"b": object(@"button", 70, 10, 50, 20, nil), @"c": object(@"button", 130, 10, 50, 20, nil)}}]};
+    NSString *project = ProjectWithForms(@{@"Forms/Customer": form, @"Forms/Part": part, @"Forms/Order": order, @"Forms/Cards": cards, @"Forms/PairShort": pair(60, @[@"Item"], @"Notes"), @"Forms/PairLong": pair(60, @[@"Item", @"Ship"], @"Password"), @"Forms/PairLow": pair(90, @[@"Item"], @"Notes"), @"Forms/TwinOne": twin, @"TableForms/1/TwinTwo": twin});
+    AXBFormCatalogSetProjectForTesting(project);
+    AXBLightLoadIndexForTesting();
+
+    NSView *(^show)(NSWindow *) = ^NSView *(NSWindow *window) {
+        [window setContentSize:NSMakeSize(400, 300)];
+        [NSApp activateIgnoringOtherApps:YES]; window.level = NSStatusWindowLevel; [window makeKeyAndOrderFront:nil]; Pump();
+        NSView *view = [[NSView alloc] initWithFrame:window.contentView.bounds];
+        view.wantsLayer = YES;
+        [window.contentView addSubview:view];
+        CALayer *context = [CALayer layer]; context.name = @"formContext"; context.frame = view.layer.bounds;
+        [view.layer addSublayer:context];
+        return view;
+    };
+    NSWindow *window = Window(@"AXB light answers");
+    NSView *view = show(window);
+    CALayer *context = view.layer.sublayers.lastObject;
+    CGFloat height = NSHeight(view.bounds);
+    auto plain = [&](NSString *name, CGFloat x, CGFloat top, CGFloat w, CGFloat h, NSArray *texts) { return MessageLayer(context, name, NSMakeRect(x, height - top - h, w, h), texts); };
+    auto field = [&](NSString *name, CGFloat x, CGFloat top, NSArray *texts) { return MessageLayer(context, name, NSMakeRect(x - 10, height - top - 18 - 23, 233, 51), texts); };
+    plain(@"back", 0, 0, 400, 300, nil);
+    plain(@"labelName", 20, 50, 60, 17, @[@"Name:"]);
+    CALayer *name = field(@"inputName", 90, 50, @[@"Ada"]);
+    field(@"PasswordFld", 90, 80, @[@"Password"]);
+    CALayer *code = field(@"Code", 90, 110, @[@"1234"]);
+    plain(@"Button1", 20, 150, 24, 24, nil);
+    plain(@"btnEscape", 60, 150, 24, 24, nil);
+    plain(@"btn/Odd", 100, 150, 24, 24, nil);
+    CALayer *subform = plain(@"part", 20, 200, 110, 40, nil);
+    CALayer *inner = [CALayer layer]; inner.name = @"formContext"; inner.frame = subform.bounds; [subform addSublayer:inner];
+    MessageLayer(inner, @"btnGo", NSMakeRect(5, 40 - 5 - 24, 40, 24), @[@"Go"]);
+    CALayer *second = plain(@"partTwo", 150, 200, 110, 40, nil);
+    CALayer *secondInner = [CALayer layer]; secondInner.name = @"formContext"; secondInner.frame = second.bounds; [second addSublayer:secondInner];
+    MessageLayer(secondInner, @"btnGo", NSMakeRect(5, 40 - 5 - 24, 40, 24), @[@"Go"]);
+    MessageLayer(inner, @"line", NSMakeRect(40, 40 - 5 - 18 - 23, 83, 51), @[@"Hopper"]);
+    MessageLayer(secondInner, @"line", NSMakeRect(40, 40 - 5 - 18 - 23, 83, 51), nil);
+    id (^at)(CGFloat, CGFloat) = ^id(CGFloat x, CGFloat top) { return AXBLightElementAtPoint([window convertPointToScreen:[view convertPoint:NSMakePoint(x, height - top) toView:nil]]); };
+
+    id input = at(150, 58);
+    Check([[input accessibilityIdentifier] isEqual:@"axb/customer.main/inputName"] && [[input accessibilityRole] isEqual:NSAccessibilityTextFieldRole] &&
+          [[input accessibilityLabel] isEqual:@"Name"] && [[input accessibilityValue] isEqual:@"Ada"], "a point on a field answers with its identifier, caption and drawn text");
+    NSRect expected = [window convertRectToScreen:[view convertRect:NSMakeRect(90, height - 50 - 18, 200, 18) toView:nil]];
+    Check(fabs(NSMinX([input accessibilityFrame]) - NSMinX(expected)) < 1 && fabs(NSMinY([input accessibilityFrame]) - NSMinY(expected)) < 1, "its frame is the object's own");
+    Check(at(150, 58) == input, "the same object answers with the same element");
+    Check([[at(30, 160) accessibilityIdentifier] isEqual:@"axb/customer.main/Button1"] && [[at(30, 160) accessibilityRole] isEqual:NSAccessibilityButtonRole],
+          "a button nothing names still answers with its object's identifier");
+    Check([[at(70, 160) accessibilityIdentifier] isEqual:@"axb/customer.main/btnEscape"], "so does a button that draws nothing");
+    Check([[at(110, 160) accessibilityIdentifier] isEqual:@"axb/customer.main/odd"] && [[at(110, 160) accessibilityLabel] isEqual:@"Odd one"], "an object's automation key and stored label are used");
+    Check([[at(40, 215) accessibilityIdentifier] isEqual:@"axb/customer.main/part/btnGo"] && [[at(40, 215) accessibilityLabel] isEqual:@"Go"], "an object in a subform is found through it, under the subform's object name");
+    Check(at(350, 280) == nil, "an empty background has no answer");
+    Check(AXBLightElementAtPoint(NSMakePoint(NSMidX(window.frame), NSMaxY(window.frame) - 5)) == nil, "nor has the title bar");
+    id secret = at(150, 88);
+    Check([[secret accessibilitySubrole] isEqual:NSAccessibilitySecureTextFieldSubrole] && [secret accessibilityValue] == nil, "a field named for a password is secure and has no value");
+    id pin = at(150, 118);
+    Check([[pin accessibilityValue] isEqual:@"1234"], "an ordinary field has its value");
+    AXBDrawnTextRecordForTesting(code, @[@"****"]);
+    Check([[at(150, 118) accessibilitySubrole] isEqual:NSAccessibilitySecureTextFieldSubrole] && [pin accessibilityValue] == nil, "a field that draws a password's marks becomes secure");
+    AXBDrawnTextRecordForTesting(code, @[@"1234"]);
+    Check([at(150, 118) accessibilityValue] == nil, "and stays so when it draws text again");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    id button = at(30, 160);
+    Check(![[button accessibilityAttributeNames] containsObject:NSAccessibilityEnabledAttribute] && [button accessibilityAttributeValue:NSAccessibilityEnabledAttribute] == nil,
+          "an enabled state that is not known is left out");
+#pragma clang diagnostic pop
+    for (id element in @[input, secret, button])
+        Check([element accessibilityWindow] == nil && [element accessibilityTopLevelUIElement] == nil && [element accessibilityParent] == NSApp && [[element accessibilityChildren] count] == 0,
+              "an answer leads to no window");
+    Check(![input isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)] && ![button isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)], "an answer only describes");
+    AXBDrawnTextRecordForTesting(name, @[@"Grace"]);
+    usleep(30000);
+    Check([[input accessibilityValue] isEqual:@"Grace"], "an element held reads what is drawn now");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    Check([[input accessibilityAttributeValue:@"AXBValueComplete"] isEqual:@NO], "a value known only from its drawing is not claimed whole");
+#pragma clang diagnostic pop
+    LightFocusTest(window, view);
+    [window orderOut:nil]; Pump();
+    usleep(30000);
+    Check([[input accessibilityIdentifier] isEqual:@"axb/customer.main/inputName"] && [[input accessibilityValue] isEqual:@"Grace"], "an element held keeps its last facts once its window is gone");
+    Check(!AXBActivationIsActive(), "none of these questions wakes the process");
+    [window close];
+
+    // Each of the forms with the same objects is told by its own columns or places, whichever came first.
+    __block int pairs = 0;
+    NSArray<id> *(^showPair)(CGFloat, NSArray<NSString *> *) = ^NSArray<id> *(CGFloat top, NSArray<NSString *> *titles) {
+        NSWindow *pairWindow = Window([NSString stringWithFormat:@"AXB light pair %d", ++pairs]);
+        NSView *pairView = show(pairWindow);
+        CALayer *pairContext = pairView.layer.sublayers.lastObject;
+        MessageLayer(pairContext, @"pairText", NSMakeRect(10, height - 20 - 17 - 23, 133, 50), @[@"text"]);
+        CALayer *rows = MessageLayer(pairContext, @"pairRows", NSMakeRect(15, height - top - 96 - 5, 310, 106), [titles arrayByAddingObject:@"Pen"]);
+        NSMutableArray *at = [NSMutableArray new];
+        NSMutableDictionary *boxes = [NSMutableDictionary new];
+        for (NSUInteger i = 0; i < titles.count; i++) {
+            [at addObject:[NSValue valueWithPoint:NSMakePoint(8 + 100 * i, 16)]];
+            boxes[@(i)] = [NSValue valueWithRect:NSMakeRect(8 + 100 * i, 7, 80, 18)];
+        }
+        [at addObject:[NSValue valueWithPoint:NSMakePoint(8, 42)]];
+        AXBDrawnTextRecordOriginsForTesting(rows, at);
+        AXBDrawnTextRecordThemedBoxesForTesting(rows, boxes);
+        id (^point)(CGFloat, CGFloat) = ^id(CGFloat x, CGFloat y) { return AXBLightElementAtPoint([pairWindow convertPointToScreen:[pairView convertPoint:NSMakePoint(x, height - y) toView:nil]]) ?: NSNull.null; };
+        NSArray *found = @[[point(150, top + 11) accessibilityIdentifier] ?: @"", [point(60, 28) accessibilitySubrole] ?: @""];
+        [pairWindow close];
+        return found;
+    };
+    NSArray *shorter = showPair(60, @[@"Item"]), *longer = showPair(60, @[@"Item", @"Ship"]), *lower = showPair(90, @[@"Item"]), *unknown = showPair(60, @[]);
+    Check([shorter[0] hasPrefix:@"axb/PairShort/pairRows"] && [longer[0] isEqual:@"axb/PairLong/pairRows/header/ship"], "of forms with the same objects, the one whose columns the list draws is used");
+    Check([lower[0] hasPrefix:@"axb/PairLow/pairRows"], "and the one that puts them where they are, also after another of them was shown");
+    Check([unknown[0] hasPrefix:@"axb/form/pairRows"] && [unknown[1] isEqual:NSAccessibilitySecureTextFieldSubrole] && ![shorter[1] length], "where nothing tells them apart, neither is named, and a field that either protects is secure");
+
+    LightColumnsTest(show, height);
+    // A list box's tick boxes, as 4D draws them.
+    NSWindow *orderWindow = Window(@"AXB light ticks");
+    NSView *orderView = show(orderWindow);
+    CALayer *orderContext = orderView.layer.sublayers.lastObject;
+    MessageLayer(orderContext, @"orderTitle", NSMakeRect(20, height - 27, 60, 17), @[@"Order"]);
+    CALayer *lines = MessageLayer(orderContext, @"lines", NSMakeRect(15, height - 40 - 96 - 5, 310, 106), @[@"Item", @"Ship", @"Count", @"Pen", @"1", @"Ink", @"1", @"Pad", @"1"]);
+    NSMutableArray *origins = [NSMutableArray new];
+    for (NSArray *at in @[@[@8, @21], @[@170, @21], @[@230, @21], @[@8, @42], @[@230, @42], @[@8, @62], @[@230, @62], @[@8, @82], @[@230, @82]])
+        [origins addObject:[NSValue valueWithPoint:NSMakePoint([at[0] doubleValue], [at[1] doubleValue])]];
+    AXBDrawnTextRecordOriginsForTesting(lines, origins);
+    AXBDrawnTextRecordThemedForTesting(lines, [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)]);
+    auto tick = [](CGFloat x, NSUInteger row, NSInteger state, BOOL enabled) { return @{@"area": [NSValue valueWithRect:NSMakeRect(x, 28 + 20 * row, 18, 18)], @"state": @(state), @"enabled": @(enabled)}; };
+    AXBDrawnTicksRecordForTesting(lines, @[tick(187, 0, 0, YES), tick(187, 1, 1, YES), tick(187, 2, 2, NO)]);
+    id (^cell)(CGFloat, NSUInteger) = ^id(CGFloat x, NSUInteger row) { return AXBLightElementAtPoint([orderWindow convertPointToScreen:[orderView convertPoint:NSMakePoint(15 + x, height - 35 - 37 - 20 * row) toView:nil]]); };
+    id off = cell(196, 0), on = cell(196, 1), mixed = cell(196, 2);
+    Check([[off accessibilityRole] isEqual:NSAccessibilityCheckBoxRole] && [[off accessibilityIdentifier] hasSuffix:@"/lines/visible/1/ship/checkbox"] && [[off accessibilityLabel] isEqual:@"Ship"],
+          "a tick box in a list is a checkbox named by its column, in its cell");
+    Check([[off accessibilityValue] isEqual:@0] && [[on accessibilityValue] isEqual:@1] && [[mixed accessibilityValue] isEqual:@2], "its value is what 4D drew: 0, 1, or 2 for mixed");
+    id text = cell(240, 1);
+    Check([[text accessibilityRole] isEqual:NSAccessibilityCellRole] && [[text accessibilityValue] isEqual:@"1"], "a cell whose text is 1 is not a tick box");
+    Check([[text accessibilityIdentifier] hasSuffix:@"/lines/visible/2/count"], "rows are counted from below titles whose height is given in lines of text");
+    AXBDrawnTicksRecordForTesting(lines, @[tick(187, 0, 1, YES), tick(187, 1, 1, YES)]);
+    usleep(30000);
+    Check([[off accessibilityValue] isEqual:@1], "an element held reads the state drawn now");
+    Check([[mixed accessibilityRole] isEqual:NSAccessibilityCheckBoxRole] && [mixed accessibilityValue] == nil && [cell(196, 2) accessibilityValue] == nil, "a tick box that is not drawn has no value, not 0");
+    AXBDrawnTicksRecordForTesting(lines, @[tick(172, 0, 1, YES), tick(195, 0, 0, YES)]);
+    usleep(30000);
+    Check([cell(196, 0) accessibilityValue] == nil, "nor does a cell where two are drawn");
+    [orderWindow close];
+
+    NSWindow *twinWindow = Window(@"AXB light twins");
+    NSView *twinView = show(twinWindow);
+    CALayer *twinContext = twinView.layer.sublayers.lastObject;
+    for (NSArray *item in @[@[@"a", @10], @[@"b", @70], @[@"c", @130]]) MessageLayer(twinContext, item[0], NSMakeRect([item[1] doubleValue], height - 30, 50, 20), nil);
+    id unnamed = AXBLightElementAtPoint([twinWindow convertPointToScreen:[twinView convertPoint:NSMakePoint(80, height - 20) toView:nil]]);
+    Check([[unnamed accessibilityIdentifier] isEqual:@"axb/form/b"], "a form that cannot be told from another is not named");
+    [twinWindow close];
+
+    NSWindow *alert = Window(@"AXB light message");
+    NSView *alertView = show(alert);
+    CALayer *alertContext = alertView.layer.sublayers.lastObject;
+    MessageLayer(alertContext, @"main", NSMakeRect(20, 100, 360, 40), @[@"Delete the selected order?"]);
+    MessageLayer(alertContext, @"ok", NSMakeRect(300, 20, 80, 24), @[@"Delete"]);
+    MessageLayer(alertContext, @"cancel", NSMakeRect(200, 20, 80, 24), @[@"Keep"]);
+    id keep = AXBLightElementAtPoint([alert convertPointToScreen:[alertView convertPoint:NSMakePoint(240, 32) toView:nil]]);
+    Check([[keep accessibilityIdentifier] isEqual:@"axb/message/cancel"] && [[keep accessibilityLabel] isEqual:@"Keep"] && [[keep accessibilityHelp] isEqual:@"Delete the selected order?"],
+          "a message's button carries the message as its help");
+    id focus = AXBLightFocusedElement();
+    Check(!alert.isKeyWindow || ([[focus accessibilityIdentifier] isEqual:@"axb/message/ok"] && [[focus accessibilityHelp] isEqual:@"Delete the selected order?"]), "a message's focus is its default button");
+    [alert close];
+    [NSFileManager.defaultManager removeItemAtPath:[[project stringByDeletingLastPathComponent] stringByDeletingLastPathComponent] error:nil];
+    AXBFormCatalogShutdown();
+    AXBActivationSetActiveForTesting(YES);
+}
+
 static void ActivationTest(void) {
     if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.VoiceOver"].count || NSWorkspace.sharedWorkspace.switchControlEnabled) {
         printf("SKIP: activation (an assistive technology is on)\n");
@@ -2422,6 +2799,14 @@ static void ActivationTest(void) {
     [window accessibilityAttributeValue:NSAccessibilitySizeAttribute];
     Pump();
     Check(!AXBActivationIsActive() && ran == 0, "reading a window's title and frame does not wake the process");
+    // AppKit's own search for a pop-up menu's parent, as 4D opens one.
+    SEL created = NSSelectorFromString(@"accessibilityPopUpMenuCreated:returningAccessibilityParent:");
+    if ([window.contentView respondsToSelector:created]) {
+        __unsafe_unretained id parent = nil;
+        IMP open = [window.contentView methodForSelector:created];
+        ((void (*)(id, SEL, id, void *))open)(window.contentView, created, [NSMenu new], &parent);
+        Check(!AXBActivationIsActive(), "AppKit placing a pop-up menu does not wake the process");
+    }
     [window accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
 #pragma clang diagnostic pop
     Check(AXBActivationIsActive(), "reading a window's contents wakes the process");
@@ -2724,6 +3109,7 @@ int main(void) {
         ParkedControlsTest();
         SelectionInputTest();
         ComboPopupTest();
+        LightAnswersTest();
         NSWindow *first = Window(@"AXB native test 1");
         NSString *session = Open(first, 101);
         unichar unmatchedSurrogate = 0xD83C;

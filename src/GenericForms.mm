@@ -44,11 +44,14 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
             if (![object isKindOfClass:NSDictionary.class]) return;
             NSMutableDictionary *info = [@{@"page": @(number)} mutableCopy];
             for (NSString *key in @[@"type", @"text", @"tooltip", @"placeholder", @"enterable", @"width", @"height", @"style", @"showHeaders", @"headerHeight", @"detailForm", @"listForm", @"display", @"picture", @"icon",
-                                    @"pluginAreaKind"])
+                                    @"pluginAreaKind", @"left", @"top", @"focusable", @"multiline", @"dataSource", @"table", @"rowHeight"])
                 if (object[key] && object[key] != NSNull.null && ![object[key] isKindOfClass:NSDictionary.class] && ![object[key] isKindOfClass:NSArray.class]) info[key] = object[key];
             // The object's own accessibility label, kept in its definition beside 4D's properties.
             NSDictionary *metadata = [object[@"axb"] isKindOfClass:NSDictionary.class] ? object[@"axb"] : nil;
             if ([metadata[@"label"] isKindOfClass:NSString.class] && [metadata[@"label"] length]) info[@"label"] = metadata[@"label"];
+            if ([metadata[@"automationKey"] isKindOfClass:NSString.class] && [metadata[@"automationKey"] length]) info[@"automationKey"] = metadata[@"automationKey"];
+            if ([metadata[@"protected"] isEqual:@YES]) info[@"protected"] = @YES;
+            if (metadata[@"keyProperty"] || metadata[@"keyColumn"]) info[@"rowKeys"] = @YES;
             // A list box's columns: their titles and widths, as defined.
             if ([object[@"columns"] isKindOfClass:NSArray.class]) {
                 NSMutableArray *columns = [NSMutableArray new];
@@ -57,10 +60,16 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
                     NSDictionary *header = [column[@"header"] isKindOfClass:NSDictionary.class] ? column[@"header"] : nil;
                     // A title's "\\" is 4D's line break.
                     NSString *title = [header[@"text"] isKindOfClass:NSString.class] ? [header[@"text"] stringByReplacingOccurrencesOfString:@"\\" withString:@" "] : @"";
-                    [columns addObject:@{@"header": title,
+                    NSDictionary *columnMetadata = [column[@"axb"] isKindOfClass:NSDictionary.class] ? column[@"axb"] : nil;
+                    NSString *columnKey = [columnMetadata[@"automationKey"] isKindOfClass:NSString.class] && [columnMetadata[@"automationKey"] length] ? columnMetadata[@"automationKey"]
+                                        : [column[@"name"] isKindOfClass:NSString.class] ? column[@"name"] : @"";
+                    [columns addObject:@{@"header": title, @"key": columnKey, @"name": [column[@"name"] isKindOfClass:NSString.class] ? column[@"name"] : @"",
                                          // A column without a width is drawn at its minimum width.
                                          @"width": [column[@"width"] isKindOfClass:NSNumber.class] ? column[@"width"] :
                                                    [column[@"minWidth"] isKindOfClass:NSNumber.class] ? column[@"minWidth"] : @80,
+                                         @"tick": @([column[@"controlType"] isEqual:@"checkbox"]),
+                                         // A column of checkboxes or pictures: a cell without text is not blank.
+                                         @"textless": @([@[@"checkbox", @"picture"] containsObject:column[@"controlType"] ?: @""] || [@[@"boolean", @"picture"] containsObject:column[@"dataSourceTypeHint"] ?: @""]),
                                          @"hidden": @([column[@"visibility"] isEqual:@"hidden"])}];
                 }
                 info[@"columns"] = columns;
@@ -459,7 +468,7 @@ static NSArray<NSString *> *MatchTitles(NSArray<NSNumber *> *widths, NSArray<NSD
 // A list box's visible rows, rebuilt from where 4D draws each cell's text: a row per
 // baseline, each text in the column whose span holds it. Rows are selected with the mouse;
 // a selected row is filled with the accent color behind its first column's text.
-static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect object) {
+static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect object, BOOL states = YES) {
     NSMutableArray *defined = [NSMutableArray new];
     for (NSDictionary *column in info[@"columns"] ?: @[]) if (![column[@"hidden"] boolValue]) [defined addObject:column];
     NSMutableArray *columns = [NSMutableArray new];
@@ -467,8 +476,12 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
     // application can hide and resize columns, so the definition alone does not place them.
     CGFloat band = [info[@"headerHeight"] doubleValue];
     if (band <= 0 && ![info[@"showHeaders"] isEqual:@NO]) band = 22;
-    NSArray<NSNumber *> *separators = band > 0 ? HeaderSeparators(layer, object, band) : @[];
-    if (separators.count) {
+    // Where 4D's own record places the columns, each is certain and nothing is measured.
+    NSArray<NSDictionary *> *placed = info[@"placed"];
+    NSArray<NSNumber *> *separators = band > 0 && !placed ? HeaderSeparators(layer, object, band) : @[];
+    if (placed) {
+        [columns addObjectsFromArray:placed];
+    } else if (separators.count) {
         NSMutableArray<NSNumber *> *edges = [NSMutableArray arrayWithObject:@(NSMinX(object) + 1)];
         for (NSNumber *x in separators) if (x.doubleValue - edges.lastObject.doubleValue >= 8) [edges addObject:x];
         CGFloat end = NSMaxX(object) - 1;
@@ -497,6 +510,7 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
     NSArray<NSValue *> *origins = AXBDrawnTextOriginsWithThemedForLayer(layer);
     NSMutableArray *rows = [NSMutableArray new];
     if (!columns.count || !texts.count || origins.count != texts.count) return @{@"columns": columns, @"rows": rows};
+    NSDictionary<NSNumber *, NSValue *> *boxes = AXBDrawnTextThemedBoxesForLayer(layer);
     // Group the texts by baseline, top to bottom.
     NSMutableDictionary<NSNumber *, NSMutableArray *> *lines = [NSMutableDictionary new];
     [texts enumerateObjectsUsingBlock:^(NSString *text, NSUInteger index, BOOL *stop) {
@@ -505,7 +519,7 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
         if (isnan(origin.y)) return;
         NSNumber *key = @(round(origin.y * 2) / 2);
         if (!lines[key]) lines[key] = [NSMutableArray new];
-        [lines[key] addObject:@{@"text": text, @"x": @(origin.x)}];
+        [lines[key] addObject:@{@"text": text, @"x": @(origin.x), @"title": @(boxes[@(index)] != nil)}];
     }];
     NSArray<NSNumber *> *baselines = [lines.allKeys sortedArrayUsingSelector:@selector(compare:)];
     CGFloat height = 0;
@@ -521,10 +535,15 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
     // Each column's titles, by baseline: a title wrapped over two lines is two texts in one column.
     NSMutableArray<NSMutableArray<NSDictionary *> *> *drawn = [NSMutableArray new];
     for (NSUInteger c = 0; c < named.count; c++) [drawn addObject:[NSMutableArray new]];
-    BOOL drawnTitles = NO;
+    BOOL drawnTitles = NO, themedTitles = NO;
+    for (NSNumber *baseline in baselines)
+        if (band > 0 && baseline.doubleValue >= top && baseline.doubleValue <= top + band)
+            for (NSDictionary *item in lines[baseline]) themedTitles |= [item[@"title"] boolValue];
     for (NSNumber *baseline in baselines) {
         if (band <= 0 || baseline.doubleValue < top || baseline.doubleValue > top + band) continue;
         for (NSDictionary *item in lines[baseline]) {
+            // A row scrolled part way under the titles draws its text in their band too.
+            if (themedTitles && ![item[@"title"] boolValue]) continue;
             CGFloat at = [item[@"x"] doubleValue];
             for (NSUInteger c = 0; c < named.count; c++) {
                 CGFloat start = [named[c][@"x"] doubleValue], width = [named[c][@"width"] doubleValue];
@@ -549,7 +568,7 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
             }
             NSArray<NSNumber *> *widest = nil;
             for (NSArray *xs in byLine.allValues) if (xs.count > widest.count) widest = [xs sortedArrayUsingSelector:@selector(compare:)];
-            for (NSUInteger i = 1; i < widest.count; i++)
+            for (NSUInteger i = 1; !placed && i < widest.count; i++)
                 if (widest[i].doubleValue - widest[i - 1].doubleValue >= 12 && widest[i].doubleValue - 3 > starts.lastObject.doubleValue + 8)
                     [starts addObject:@(widest[i].doubleValue - 3)];
             CGFloat end = [named[c][@"x"] doubleValue] + [named[c][@"width"] doubleValue];
@@ -589,7 +608,7 @@ static NSDictionary *ListboxModel(CALayer *layer, NSDictionary *info, NSRect obj
         NSRect area = NSMakeRect(NSMinX(object), bounds - line - height / 4, NSWidth(object), height);
         NSMutableDictionary *row = [@{@"cells": values, @"area": [NSValue valueWithRect:area]} mutableCopy];
         CGFloat first = [columns[0][@"x"] doubleValue];
-        NSNumber *selected = AccentFilled(layer, CGRectMake(first + 1, line - height * 0.6, 4, height * 0.4));
+        NSNumber *selected = !states ? nil : AccentFilled(layer, CGRectMake(first + 1, line - height * 0.6, 4, height * 0.4));
         if (selected) row[@"selected"] = selected;
         [rows addObject:row];
     }
@@ -1041,6 +1060,17 @@ void AXBGenericFormsEnableForTesting(NSDictionary<NSString *, NSDictionary *> *d
     Forms = forms; FormsByObject = byObject;
     ObserveWindows();
 }
+
+NSDictionary<NSString *, NSDictionary *> *AXBGenericFormsObjects(NSDictionary *definition) { return ObjectsOf(definition); }
+NSString *AXBGenericFormsPlain(id text) { return Plain(text); }
+NSString *AXBGenericFormsPictureName(id path) { return PictureName(path); }
+NSRect AXBGenericFormsObjectArea(CALayer *layer, NSDictionary *info) { return ObjectArea(layer, info ?: @{}); }
+// Read each time: the cache keeps layers weakly, and one of a closing window may be going away.
+NSNumber *AXBGenericFormsDrawnState(CALayer *layer, CGFloat inset) { return ReadDrawnState(layer, inset); }
+NSDictionary *AXBGenericFormsListbox(CALayer *layer, NSDictionary *info) { return ListboxModel(layer, info, ObjectArea(layer, info), NO); }
+NSArray<NSNumber *> *AXBGenericFormsColumnLines(CALayer *layer, NSRect object, CGFloat band) { return HeaderSeparators(layer, object, band); }
+NSArray<NSDictionary *> *AXBGenericFormsTabs(CALayer *layer, NSString *key) { return TabEntries(layer, key); }
+NSString *AXBGenericFormsFocusedObject(NSWindow *window, CALayer *form) { return RecordedFocus(window, form); }
 
 NSDictionary *AXBGenericListboxEntry(CALayer *layer, NSDictionary *info, NSString *key, NSString *label, NSString *objectName) {
     if (!layer || !key) return nil;

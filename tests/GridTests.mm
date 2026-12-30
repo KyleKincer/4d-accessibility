@@ -338,6 +338,103 @@ int main(void) {
         (void)[grid cellForRow:@"row-49999" column:@"column-23" now:2];
         Check([grid takeRequestsAtTime:2].count == 1, "stale cached values request refresh while remaining readable");
 
+        // A host that asks whether a client wants values reads its database for a client, not for
+        // the bridge's own warming of the cells on screen.
+        {
+            NSMutableDictionary *first = [descriptor mutableCopy]; first[@"values"] = @1;
+            AXBGrid *held = [[AXBGrid alloc] initWithNode:@"grid" descriptor:first];
+            NSDictionary *(^answer)(NSDictionary *, NSNumber *, NSDictionary *) = ^(NSDictionary *request, NSNumber *serial, NSDictionary *from) {
+                NSMutableDictionary *page = [Page(request, from) mutableCopy]; page[@"values"] = serial; return (NSDictionary *)page;
+            };
+            Check(![held admitClientRequests], "no client has asked yet");
+            AXBWithoutClientReads(^{ (void)[held cellForRow:@"row-00000" column:@"column-0" now:0]; });
+            Check(![held admitClientRequests], "warming visible cells is not a client's request");
+            NSArray *warm = [held takeRequestsAtTime:0];
+            Check(warm.count == 1 && [held acceptPage:answer(warm[0], @1, first) now:0], "warming still reads its page");
+            (void)[held cellForRow:@"row-00000" column:@"column-0" now:0.4];
+            Check(![held admitClientRequests] && !held.hasQueuedRequests, "a value read under half a second ago is current for a client");
+            (void)[held cellForRow:@"row-00000" column:@"column-0" now:1];
+            Check([held takeRequestsAtTime:1].count == 0 && held.hasQueuedRequests, "a client's request the host does not know of yet waits");
+            Check([held admitClientRequests], "a client's request for an old value is reported");
+            NSArray *asked = [held takeRequestsAtTime:1];
+            Check(asked.count == 1, "a reported request is taken");
+            Check(![held admitClientRequests], "a request that was taken is not reported again");
+            NSMutableDictionary *second = [first mutableCopy]; second[@"values"] = @2;
+            [held update:second];
+            Check([held cachedCellForRow:@"row-00000" column:@"column-0"] != nil, "rows read again keep their earlier values readable");
+            Check([held acceptPage:answer(asked[0], @1, first) now:1], "a page of the earlier read is accepted");
+            AXBWithoutClientReads(^{ (void)[held cellForRow:@"row-00000" column:@"column-0" now:1.1]; });
+            NSArray *again = [held takeRequestsAtTime:1.1];
+            Check(again.count == 1, "a page of the earlier read is due again at once");
+            Check([held acceptPage:answer(again[0], @2, second) now:1.2] && !held.cacheSnapshot[@"pages"][0][@"values"], "the later page is stored without its serial");
+            AXBWithoutClientReads(^{ (void)[held cellForRow:@"row-00000" column:@"column-0" now:1.3]; });
+            Check(!held.hasQueuedRequests, "a page of the current read is current");
+            // Warming by the form's last change leaves a current page alone however old it is, but not
+            // one whose rows were read again since; neither is a client's request.
+            NSMutableDictionary *third = [second mutableCopy]; third[@"values"] = @3;
+            AXBWithoutClientReads(^{ [held warmRow:@"row-00000" column:@"column-0" since:1 now:20]; });
+            Check(!held.hasQueuedRequests, "a page read since the form last changed is not warmed again");
+            [held update:third];
+            AXBWithoutClientReads(^{ [held warmRow:@"row-00000" column:@"column-0" since:1 now:20]; });
+            Check(held.hasQueuedRequests && ![held admitClientRequests], "rows read again are warmed again, and not for a client");
+            Check([held takeRequestsAtTime:20].count == 1, "the warmed page is taken");
+            // A client polling one cell asks again while the host describes the form. The host already
+            // knows of that request, so it is taken; one for another page still waits.
+            AXBGrid *polled = [[AXBGrid alloc] initWithNode:@"grid" descriptor:first];
+            (void)[polled cellForRow:@"row-00000" column:@"column-0" now:0];
+            Check([polled admitClientRequests], "a polling client's first request is reported");
+            (void)[polled cellForRow:@"row-00000" column:@"column-0" now:0.01];
+            (void)[polled cellForRow:@"row-00020" column:@"column-0" now:0.02];
+            NSArray *taken = [polled takeRequestsAtTime:0.03];
+            Check(taken.count == 1 && [taken[0][@"row"] isEqual:@0], "asking again for a reported request does not hold it back");
+            Check(polled.hasQueuedRequests && [polled admitClientRequests] && [polled takeRequestsAtTime:0.04].count == 1, "a request for another page is reported before it is taken");
+            // The host is told of a request, but its description is refused and takes nothing. The next
+            // one must be told again, or it would answer from rows it has not read again.
+            for (NSNumber *repeats in @[@YES, @NO]) {
+                AXBSession *missed = [[AXBSession alloc] initWithIdentifier:@"missed-test" windowID:1];
+                [missed exchange:@{@"snapshot": Snapshot(first, 1)} now:0];
+                AXBGrid *grid = [missed gridForNode:@"grid"];
+                (void)[grid cellForRow:@"row-00000" column:@"column-0" now:0.1];
+                Check([missed admitClientGridRequests], "a request is reported to the description that will be refused");
+                if (repeats.boolValue) (void)[grid cellForRow:@"row-00000" column:@"column-0" now:0.11];
+                Check(![[missed exchange:@{@"snapshot": @{}} now:0.2][@"ok"] boolValue] && grid.hasQueuedRequests, "a refused description takes no request");
+                Check([missed admitClientGridRequests], repeats.boolValue ? "a request asked again during a refused description is reported to the next" :
+                      "a request not asked again during a refused description is reported to the next");
+                if (repeats.boolValue) (void)[grid cellForRow:@"row-00000" column:@"column-0" now:0.31];
+                Check([[missed exchange:@{@"snapshot": Snapshot(first, 2)} now:0.4][@"gridRequests"] count] == 1, repeats.boolValue ?
+                      "the next description takes the request, asked again or not" : "the next description takes the request");
+                Check(![missed admitClientGridRequests], "the request is not reported once taken");
+            }
+            // A page read before the client asked arrives after its request is reported: the same
+            // exchange still takes the request, as the page holds the earlier values.
+            for (NSNumber *repeats in @[@YES, @NO]) {
+                AXBSession *late = [[AXBSession alloc] initWithIdentifier:@"late-test" windowID:1];
+                [late exchange:@{@"snapshot": Snapshot(first, 1)} now:0];
+                AXBGrid *grid = [late gridForNode:@"grid"];
+                (void)[grid cellForRow:@"row-00000" column:@"column-0" now:0.1];
+                (void)[late admitClientGridRequests];
+                NSDictionary *earlier = [late exchange:@{@"snapshot": Snapshot(first, 2)} now:0.2][@"gridRequests"][0];
+                (void)[grid cellForRow:@"row-00000" column:@"column-0" now:3.5];
+                Check([late admitClientGridRequests], "a request made after an unanswered one expired is reported");
+                if (repeats.boolValue) (void)[grid cellForRow:@"row-00000" column:@"column-0" now:3.51];
+                NSDictionary *reply = [late exchange:@{@"snapshot": Snapshot(second, 3), @"gridPages": @[answer(earlier, @1, first)]} now:3.6];
+                Check([reply[@"ok"] boolValue] && [grid cachedCellForRow:@"row-00000" column:@"column-0"], "the earlier page is accepted and readable");
+                Check([reply[@"gridRequests"] count] == 1, repeats.boolValue ? "an earlier page does not answer a reported request asked again" :
+                      "an earlier page does not answer a reported request");
+                Check([[late exchange:@{@"snapshot": Snapshot(second, 4), @"gridPages": @[answer(earlier, @2, second)]} now:3.7][@"ok"] boolValue] &&
+                      !grid.hasQueuedRequests, "the page of the current read answers it");
+            }
+            // An action queued on the grid still runs once the rows have been read again.
+            AXBSession *acting = [[AXBSession alloc] initWithIdentifier:@"values-test" windowID:1];
+            second[@"actions"] = @{@"select": @YES}; first[@"actions"] = @{@"select": @YES};
+            [acting exchange:@{@"snapshot": Snapshot(first, 1)} now:0];
+            Check([acting enqueueNode:@"grid" revision:@1 operation:@"gridSelect" value:@[@"row-00000"] now:0], "a selection is queued on the grid");
+            NSDictionary *acted = [acting exchange:@{@"snapshot": Snapshot(second, 2)} now:0.2];
+            Check(acted[@"action"] && !acted[@"result"], "rows read again do not void a queued action");
+            second[@"values"] = @-1;
+            Check(AXBValidateGrid(second) != nil, "an invalid value serial is rejected");
+        }
+
         NSMutableDictionary *invalidPage = Copy(pages[0]);
         invalidPage[@"rows"][0][@"id"] = @"different-record";
         Check(![[session exchange:@{@"snapshot": snapshot, @"gridPages": @[invalidPage]} now:2][@"ok"] boolValue], "wrong row identity rejects a page atomically");

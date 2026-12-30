@@ -1,6 +1,7 @@
 #import "Activation.h"
 #import "Live.h"
 #include <atomic>
+#import <objc/runtime.h>
 #include <os/lock.h>
 #include <stdlib.h>
 
@@ -14,6 +15,7 @@ static std::atomic<NSInteger> AssistiveOverride{-1};
 static std::atomic<double> VoiceOverCheckedAt{0};
 static std::atomic<bool> VoiceOverCached{false};
 static NSString *Reason = @"";
+static std::atomic<double> ClientWokeAt{0};
 static NSMutableArray<dispatch_block_t> *Pending; // Guarded by Lock.
 static NSObject *Lock;
 static id UpdateObserver;
@@ -86,6 +88,7 @@ static void Activate(NSString *reason, BOOL now) {
         if (Active || Mode == AXBActivationOff) return;
         Active = true;
         Reason = reason;
+        if ([reason isEqual:@"accessibility client"]) ClientWokeAt = NSProcessInfo.processInfo.systemUptime;
         blocks = Pending;
         Pending = [NSMutableArray new];
     }
@@ -96,6 +99,35 @@ static void Activate(NSString *reason, BOOL now) {
     if (now && NSThread.isMainThread) run(); else Later(run);
 }
 
+// AppKit reads a window's children itself as it opens or closes a pop-up menu, to find the menu's
+// place in the accessibility tree, once any client has used the application. No client asked then,
+// so that read must not wake the process.
+static NSInteger AppKitReading; // Main thread only.
+
+static void ObserveMenus(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method created = class_getInstanceMethod(NSView.class, NSSelectorFromString(@"accessibilityPopUpMenuCreated:returningAccessibilityParent:"));
+        if (created && method_getNumberOfArguments(created) == 4) {
+            SEL selector = method_getName(created);
+            IMP original = method_getImplementation(created);
+            method_setImplementation(created, imp_implementationWithBlock(^(NSView *view, void *menu, void *parent) {
+                AppKitReading++;
+                @try { ((void (*)(id, SEL, void *, void *))original)(view, selector, menu, parent); } @finally { AppKitReading--; }
+            }));
+        }
+        Method closed = class_getInstanceMethod(NSView.class, NSSelectorFromString(@"accessibilityPopUpMenuClosed:accessibilityParent:"));
+        if (closed && method_getNumberOfArguments(closed) == 4) {
+            SEL selector = method_getName(closed);
+            IMP original = method_getImplementation(closed);
+            method_setImplementation(closed, imp_implementationWithBlock(^(NSView *view, void *menu, void *parent) {
+                AppKitReading++;
+                @try { ((void (*)(id, SEL, void *, void *))original)(view, selector, menu, parent); } @finally { AppKitReading--; }
+            }));
+        }
+    });
+}
+
 // A transparent view in each window while dormant. A client that reads the window's contents
 // asks it for its children, as it asks every view; one that reads only the window does not.
 @interface AXBWakeSentinel : NSView
@@ -103,7 +135,7 @@ static void Activate(NSString *reason, BOOL now) {
 @implementation AXBWakeSentinel
 - (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
-- (NSArray *)accessibilityChildren { AXBActivationNoteRequest(); return @[]; }
+- (NSArray *)accessibilityChildren { if (!AppKitReading) AXBActivationNoteRequest(); return @[]; }
 @end
 
 static void Guard(NSWindow *window) {
@@ -231,6 +263,7 @@ void AXBActivationInitialize(void) {
     if (workspace.switchControlEnabled) { Activate(@"Switch Control", YES); return; }
     void (^guard)(void) = ^{
         if (Active || UpdateObserver) return;
+        ObserveMenus();
         Sentinels = [NSMapTable weakToWeakObjectsMapTable];
         for (NSWindow *window in NSApp.windows) Guard(window);
         // A window updates as it first draws; checking a map is all a known window costs.
@@ -365,6 +398,8 @@ static NSString *HooksSetting(void) {
 
 void AXBHooksConfigure(unsigned int version) { Version = version & 0xFFFF; }
 
+unsigned int AXBHostVersion(void) { return Version; }
+
 BOOL AXBHooksAllowed(void) {
     NSString *setting = HooksSetting();
     if ([setting isEqual:@"on"]) return YES;
@@ -385,6 +420,11 @@ NSString *AXBHooksDescription(void) {
 }
 
 BOOL AXBActivationIsActive(void) { return Active; }
+
+BOOL AXBActivationJustWokenByClient(NSTimeInterval within) {
+    double woke = ClientWokeAt.load();
+    return Active && woke > 0 && NSProcessInfo.processInfo.systemUptime - woke < within;
+}
 
 void AXBWhenActive(dispatch_block_t block) {
     Setup();

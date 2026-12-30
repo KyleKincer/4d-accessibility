@@ -4,6 +4,7 @@
 #import "Grid.h"
 #import "BridgePrivate.h"
 #import "Identifiers.h"
+#import "LightAnswers.h"
 #include "Limits.h"
 #import "NativeLayout.h"
 #import "MessageDialogs.h"
@@ -1496,7 +1497,7 @@ static void ScheduleRefresh(AXBSession *session, void *nativeWindow) {
                 }]];
             @synchronized(registryLock) { bindings[session.identifier][@"state"] = @"attached"; }
         }
-        [view refresh];
+        AXBWithoutClientReads(^{ [view refresh]; });
     });
 }
 
@@ -1756,13 +1757,21 @@ NSString *AXBTakeChanges(NSString *sessionID) {
         NSArray *names = AXBObjectsChangedSince(session.takenChanges, 256, &latest);
         BOOL whole = !session.takenChanges || structure != session.takenStructure || !names || !AXBDrawnTextAvailable();
         BOOL verify = session.verificationDue;
+        // Quiet: no change since the host last asked, nor input whose effects may still follow. Such
+        // a description only carries on the last one, as when it sends the rows a grid asked for.
+        BOOL quiet = session.takenChanges && latest == session.takenChanges && AXBCurrentChanges().settleUntil <= session.takenAt;
+        session.takenAt = Now();
         session.takenChanges = latest;
         session.takenStructure = structure;
         session.verificationDue = NO;
-        if (whole) return JSON(@{@"whole": @YES});
+        // `asked`: a client wants grid values that may be outdated. `observed`: whether 4D's
+        // drawing reports changes; without it, a host cannot tell an unchanged list from its names.
+        BOOL asked = [session admitClientGridRequests], observed = AXBDrawnTextAvailable();
+        if (whole) return JSON(@{@"whole": @YES, @"asked": @(asked), @"observed": @(observed)});
         // The backstop: a host that checks its objects a few at a time does so with the changed
         // names; an earlier host describes the whole form.
-        return JSON(verify ? @{@"whole": @YES, @"verify": @YES, @"names": names} : @{@"whole": @NO, @"names": names});
+        return JSON(verify ? @{@"whole": @YES, @"verify": @YES, @"asked": @(asked), @"observed": @YES, @"quiet": @NO, @"names": names}
+                           : @{@"whole": @NO, @"asked": @(asked), @"observed": @YES, @"quiet": @(quiet && !asked), @"names": names});
     }
 }
 
@@ -1841,6 +1850,7 @@ void AXBInitialize(void) {
         }
     });
     AXBActivationInitialize();
+    AXBLightInitialize();
     // 4D can close and reopen a database while this bundle remains loaded.
     // Shutdown has retired old sessions and completed native-view cleanup.
     @synchronized(registryLock) { stopped = NO; }
@@ -1848,6 +1858,7 @@ void AXBInitialize(void) {
 
 void AXBShutdown(void) {
     Init();
+    AXBLightShutdown();
     @synchronized(registryLock) {
         stopped = YES;
         for (AXBSession *s in sessions.allValues) [s invalidate];

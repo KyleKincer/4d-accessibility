@@ -1,7 +1,7 @@
 // Read bounded value pages from a freshly verified provider state. Inspection
 // never selects, reveals, enters an editor or evaluates a source expression.
 #DECLARE($state : Object; $requests : Collection) -> $result : Object
-var $descriptor; $query; $definition; $column; $value; $cell : Object
+var $descriptor; $query; $definition; $column; $value; $cell; $page : Object
 var $rows; $cells : Collection
 var $key; $columnID : Text
 var $start; $end; $first; $last; $r; $c; $position : Integer
@@ -51,5 +51,9 @@ For each ($query; $requests)
   End for
   $rows.push(New object("id"; $key; "cells"; $cells))
  End for
- $result.pages.push(New object("node"; $query.node; "generation"; $descriptor.generation; "order"; $descriptor.order; "row"; $start; "column"; $first; "rows"; $rows))
+ $page:=New object("node"; $query.node; "generation"; $descriptor.generation; "order"; $descriptor.order; "row"; $start; "column"; $first; "rows"; $rows)
+ If ($descriptor.values#Null)
+  $page.values:=$descriptor.values
+ End if
+ $result.pages.push($page)
 End for each

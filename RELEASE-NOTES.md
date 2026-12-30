@@ -1,6 +1,44 @@
-# 0.43.2, fewer hangs, exceptions and repeated work
+# 0.44.0, unchanged database lists are not read again, light answers while dormant, and fewer hangs and exceptions
 
-Found by reading the whole bridge after 0.43.1's crash. Each has a case in [test_stability.py](test_stability.py), which also builds an older checkout with `--source` to show what it did there. Times are from an Apple silicon Mac.
+Where a result names a commit, it was measured there, before these changes were combined with each other and with 0.43.1. All results are from 4D 20.8 on macOS 26.6.2.
+
+**A list on 4D Server's records is no longer read again while nothing changes**
+
+- A list box on the current or a named selection was read again on every description of its form, and the reads kept themselves going. The last read is now kept while the rows, their order, the highlight set and the list's drawing are unchanged. An action on the list, or a change to any of those, reads it again.
+- When an accessibility client asks for a value more than half a second old, and on the check of an unchanged form every 30 seconds, only the values are fetched again.
+- An idle list of 500 records, three minutes, a remote client of a local 4D Server, compiled, Apple silicon, three runs each (commit `e941d06`):
+
+  | | List reads | Requests to 4D Server |
+  | --- | --- | --- |
+  | Dormant, either version | 0 | 0 |
+  | 0.43.0, active | 462, 465, 465 | 2,472, 2,493, 2,489 |
+  | This change, active | 0, 0, 0 | 53, 53, 54 |
+
+- A client asking for an off-screen cell every 10 ms until its value comes gets it as soon as it did without this change. 30 cells each, compiled, Apple silicon, drop-in install (commits `779f8a2` and `2b76c79`): median 490 ms and longest 645 ms with it, 506 and 656 without.
+- `measure_cost.py --check` has a new mode, `active-server-list`: no list reads, at most nine requests for each 30-second check, and none between checks. [What each request is for](PERFORMANCE.md#lists-on-4d-servers-records); [server list acceptance](test_server_list_fixture.py).
+
+**A dormant process answers what is at a point and what has the focus, without waking the bridge**
+
+- Automation tools that only need to know what was clicked or typed into can use these answers in place of the full tree. An answer has the element's role, the bridge's own identifier, label, help, placeholder, value and frame. List rows, cells and tick boxes are included, and standard message windows give their message.
+- They run no 4D code and ask 4D Server for nothing. A client finds them through the `AXBLightAnswers` attribute of the application element, and `AXB Status` advertises `lightAnswers 1`.
+- Password fields have the subrole `AXSecureTextField` and no value.
+- Focus and value changes are posted only while a client observes the application.
+- Reading a window's children still wakes the bridge, and so do VoiceOver and Switch Control. A pop-up menu that opens or closes no longer does.
+- `defaults write io.github.kylekincer.4d-accessibility LightAnswers -string off`, or `AXB_LIGHT_ANSWERS=off` for one process, turns them off. [Light answers](PERFORMANCE.md#light-answers-while-dormant); [failure cases](test_light_answers.py).
+- Measured on 14 windows of a large interpreted application with a local server (commit `2b76c79`):
+
+  | | Result |
+  | --- | --- |
+  | Stayed dormant through a sweep of hit-tests and 1,000 focus reads | 14 of 14 windows, under Rosetta and on Apple silicon |
+  | Hit-test time, 95th percentile for each window, Apple silicon | 0.30 to 5.66 ms |
+  | The same, Rosetta | 0.66 to 7.86 ms on 13 windows; 8.74 to 10.25 ms over six sweeps of a list of 8,746 records |
+  | Requests to the server for the same scripted steps, Rosetta | 162 with a client asking, 162 without |
+
+  On Apple silicon the application's calls to its external database were stubbed, as that plug-in has no Apple silicon build.
+
+**Failures and repeated work found by reading the whole bridge**
+
+Found after 0.43.1's crash. Each has a case in [test_stability.py](test_stability.py), which also builds an older checkout with `--source` to show what it did there. Times are from an Apple silicon Mac.
 
 **No longer ends 4D**
 
@@ -24,9 +62,24 @@ Found by reading the whole bridge after 0.43.1's crash. Each has a case in [test
 - Many redraws of the same layers while the main thread is busy are handled in one pass: 2 observer calls for 5,001 redraws instead of 5,001.
 - Asking what changed after 200,000 object names takes 0.1 ms instead of 14 ms.
 
-**Limit:** text written through accessibility into a field that 4D draws itself is refused above 10,000 characters.
+**Limits**
 
-Upgrade the plugin and compiled component together. Quit and reopen 4D: a running 4D keeps the old plugin.
+- Text written through accessibility into a field that 4D draws itself is refused above 10,000 characters.
+- An edit another client saves is not announced to this one. A client that asks for the value got the new one within 0.9 seconds in the tests. When none asks, allow about 31 seconds.
+- A light answer for an AreaList Pro area names the area only. In a list with locked columns, or for a column that code adds after the form opens, it names no column.
+- The enabled state, list columns and the row numbers of a scrolled list come from private 4D records, read only on 4D 20.8. On other versions a column is named only when the drawn columns match the form's definition.
+- Focus and value changes are looked for ten times a second: a field filled and left faster can be missed.
+- Under Rosetta, a hit-test on a very long list can take more than 10 ms. On a second, slower Mac the 95th percentile on the list of 8,746 records was 11.4 to 12.6 ms (commit `b9bbabd`).
+- While the bridge is active, a list box it describes from what 4D draws can be given a wrong column name, mainly above 2,000 rows. 0.43.0 does the same.
+- VoiceOver was not heard to speak a character deleted in a Request window, as with 0.43.0.
+- Losing 4D Server while a list is being read was not tested. 4D 20.8 crashed in its own code in that case once, with 0.42.2.
+- 4D can abort while quitting after a compiled form with the bridge's area was open, on Apple silicon: 1 of 12 launches with the list change, 2 of 12 on 0.43.0. The crashed stack is in 4D's own process cleanup and holds no bridge code. The cause is not known.
+
+For developers: `AXB_SelectionCurrent` and `AXB_SelectionOutdated` are new host helpers.
+
+The performance limits were met on one virtual Mac. On two others 0.43.1 itself was over the limit for waking an area form, and on one of them also for scrolling, so compare releases on the same machine. The disk of the Mac that passed logged errors during the last area run and the server list runs. The area runs before it meet every limit without it, and the server list was run again on another Mac, with the same result.
+
+Upgrade the plugin, component and host helpers together. Quit and reopen 4D: a running 4D keeps the old plugin.
 
 # 0.43.1, a closing window no longer makes the bridge end 4D
 

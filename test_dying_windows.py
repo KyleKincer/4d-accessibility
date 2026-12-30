@@ -11,7 +11,7 @@ import signal
 import subprocess
 import sys
 
-CASES = ["paint", "observe", "refresh", "sentinel"]
+CASES = ["paint", "observe", "refresh", "sentinel"]  # Each aborts without the fix; "light" fails a check.
 parser = argparse.ArgumentParser()
 parser.add_argument("--run", action="store_true")
 parser.add_argument("--arch", action="append", choices=["arm64", "x86_64"], help="default: this Mac's own")
@@ -32,12 +32,13 @@ for arch in args.arch or [native]:
         "xcrun", "clang++", "-arch", arch, "-std=c++17", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror", *shim, "-I", str(source),
         str(root / "tests/DyingWindowTests.mm"), *(str(source / f"{name}.mm") for name in (
             "Session", "Grid", "Bridge", "GridNative", "NativeLayout", "DrawnText", "InternalForms", "InternalTable", "MessageDialogs", "ProgressWindows",
-            "QueryEditor", "QuickReport", "OrderByEditor", "FormulaEditor", "GenericForms", "FormCatalog", "Activation")),
+            "QueryEditor", "QuickReport", "OrderByEditor", "FormulaEditor", "GenericForms", "FormCatalog", "Activation", "LightAnswers", "FormRecords") if (source / f"{name}.mm").exists()),
         "-framework", "CoreText", "-framework", "QuartzCore", "-framework", "Cocoa", "-lz", "-o", str(binary)], check=True)
     print(f"Built {binary.name}")
     if not args.run:
         continue
-    for case in [[name] for name in CASES] + [["offmain"]] + [["churn", str(args.churn)]] * (args.repeat if args.churn else 0):
+    light = [["light"]] if (source / "LightAnswers.mm").exists() and not args.expect_abort else []
+    for case in [[name] for name in CASES] + light + [["offmain"]] + [["churn", str(args.churn)]] * (args.repeat if args.churn else 0):
         for attempt in range(6):  # 75: AppKit kept the window, so the case never ran.
             result = subprocess.run([str(binary), *case], capture_output=True, text=True, timeout=600)
             if result.returncode != 75:

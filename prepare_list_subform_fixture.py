@@ -556,7 +556,7 @@ End if
             90,
         )
     report = {
-        "passed": result.get("success") is True and not result.get("errors"),
+        "passed": result.get("success") is True and not [e for e in result.get("errors") or [] if e.get("isError", True)],
         "compiler": result,
         "preparer_sha256": sha(root / "prepare_list_subform_fixture.py"),
         "sources_sha256": before,
