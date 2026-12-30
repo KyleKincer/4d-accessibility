@@ -45,7 +45,7 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
             NSMutableDictionary *info = [@{@"page": @(number)} mutableCopy];
             for (NSString *key in @[@"type", @"text", @"tooltip", @"placeholder", @"enterable", @"width", @"height", @"style", @"showHeaders", @"headerHeight", @"detailForm", @"listForm", @"display", @"picture", @"icon",
                                     @"pluginAreaKind"])
-                if (object[key] && ![object[key] isKindOfClass:NSDictionary.class] && ![object[key] isKindOfClass:NSArray.class]) info[key] = object[key];
+                if (object[key] && object[key] != NSNull.null && ![object[key] isKindOfClass:NSDictionary.class] && ![object[key] isKindOfClass:NSArray.class]) info[key] = object[key];
             // The object's own accessibility label, kept in its definition beside 4D's properties.
             NSDictionary *metadata = [object[@"axb"] isKindOfClass:NSDictionary.class] ? object[@"axb"] : nil;
             if ([metadata[@"label"] isKindOfClass:NSString.class] && [metadata[@"label"] length]) info[@"label"] = metadata[@"label"];
@@ -97,6 +97,8 @@ static NSDictionary<NSString *, NSData *> *ArchivedForms(NSURL *archive, BOOL ta
         BOOL table = tables && [name hasPrefix:tablePrefix];
         if ((!table && ![name hasPrefix:prefix]) || ![name hasSuffix:suffix] || size > 4 * 1024 * 1024) continue;
         NSString *start = table ? tablePrefix : prefix;
+        // An entry with no form name shares the slash between the two.
+        if (name.length <= start.length + suffix.length) continue;
         NSString *form = [name substringWithRange:NSMakeRange(start.length, name.length - start.length - suffix.length)];
         if ([form componentsSeparatedByString:@"/"].count != (table ? 2 : 1) || local + 30 > length || u32(local) != 0x04034b50) continue;
         NSUInteger data = local + 30 + u16(local + 26) + u16(local + 28);
@@ -166,7 +168,7 @@ static NSDictionary *LoadComponentForms(NSURL *sources) {
 // Index every form definition under a project's Sources folder.
 // A project's sources, or its archive: a remote client and a built application hold the
 // compiled project as a .4DZ, with the same paths inside.
-static void LoadIndex(NSURL *sources, NSURL *archive, void (^done)(NSDictionary *, NSDictionary *)) {
+static void LoadIndex(NSURL *sources, NSURL *archive, void (^done)(NSDictionary *, NSDictionary *, NSDictionary *)) {
     NSMutableDictionary *forms = [NSMutableDictionary new];
     NSFileManager *files = NSFileManager.defaultManager;
     if (archive) [ArchivedForms(archive, YES) enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSData *data, BOOL *stop) {
@@ -194,8 +196,7 @@ static void LoadIndex(NSURL *sources, NSURL *archive, void (^done)(NSDictionary 
             [byObject[name] addObject:form];
         }
     }];
-    ComponentForms = LoadComponentForms(sources);
-    done(forms, byObject);
+    done(forms, byObject, LoadComponentForms(sources));
 }
 
 // The form whose objects the window draws: the one holding most of its object layers. Too few,
@@ -908,7 +909,7 @@ static void StartRefreshing(void) {
         CFArrayRef modes = CFRunLoopCopyAllModes(main);
         if (!modes) return;
         pending = YES;
-        CFRunLoopPerformBlock(main, modes, ^{ RefreshVisibleWindows(); pending = NO; });
+        CFRunLoopPerformBlock(main, modes, AXBGuarded(^{ pending = NO; RefreshVisibleWindows(); }));
         CFRelease(modes);
         CFRunLoopWakeUp(main);
     });
@@ -916,8 +917,22 @@ static void StartRefreshing(void) {
 }
 
 void AXBGenericFormsInitialize(NSString *projectFile) {
-    if (Overlays || !projectFile.length) return;
+    if (!projectFile.length) return;
+    static NSString *openedProject;
+    if (Overlays) {
+        // The last database's cleanup may still be waiting for the main thread, and then spares
+        // what is there: do not describe this project's forms with the other's definitions.
+        AXBRunOnMain(^{
+            if (!Overlays || [openedProject isEqual:projectFile]) return;
+            BOOL suppressed = GenericFormsSuppressed;
+            AXBGenericFormsShutdown();
+            GenericFormsSuppressed = suppressed;
+            AXBGenericFormsInitialize(projectFile);
+        });
+        return;
+    }
     if (!AXBDrawnTextInitialize()) return;
+    openedProject = [projectFile copy];
     Overlays = [NSMapTable weakToStrongObjectsMapTable];
     Matches = [NSMapTable weakToStrongObjectsMapTable];
     // 4D reports the project folder as an HFS path (volume:folder:…:Project:). A remote client
@@ -953,19 +968,17 @@ void AXBGenericFormsInitialize(NSString *projectFile) {
                    : archive ? [[archive URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"Project" isDirectory:YES]
                    : [[NSURL fileURLWithPath:path] URLByDeletingLastPathComponent];
     NSURL *sources = [project URLByAppendingPathComponent:@"Sources"];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        LoadIndex(sources, archive, ^(NSDictionary *forms, NSDictionary *byObject) {
-            dispatch_async(dispatch_get_main_queue(), ^{ FormsByObject = byObject; Forms = forms; });
-            // The main queue can be held by a modal loop; publish the index through every mode too.
-            CFRunLoopRef main = CFRunLoopGetMain();
-            CFArrayRef modes = CFRunLoopCopyAllModes(main);
-            if (modes) {
-                CFRunLoopPerformBlock(main, modes, ^{ FormsByObject = byObject; Forms = forms; });
-                CFRelease(modes);
-                CFRunLoopWakeUp(main);
-            }
+    // Read off the main thread, publish on it, and only while this project is still the open one:
+    // 4D can close it and open another meanwhile.
+    NSMapTable *opened = Overlays;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), AXBGuarded(^{
+        LoadIndex(sources, archive, ^(NSDictionary *forms, NSDictionary *byObject, NSDictionary *components) {
+            AXBRunOnMain(^{
+                if (Overlays != opened) return;
+                ComponentForms = components; FormsByObject = byObject; Forms = forms;
+            });
         });
-    });
+    }));
     ObserveWindows();
     StartRefreshing();
 }
@@ -1001,6 +1014,8 @@ void AXBGenericFormsShutdown(void) {
     for (NSWindow *window in Overlays.keyEnumerator.allObjects) RemoveOverlay(window, [Overlays objectForKey:window]);
     Overlays = nil; Matches = nil; Forms = nil; FormsByObject = nil; States = nil; ComponentForms = nil;
 }
+
+NSArray<NSString *> *AXBGenericFormsNamesForTesting(void) { return Forms.allKeys; }
 
 NSDictionary<NSString *, NSDictionary *> *AXBGenericFormsArchivedFormsForTesting(NSString *path) {
     NSMutableDictionary *forms = [NSMutableDictionary new];

@@ -3,6 +3,7 @@
 #import "GenericForms.h"
 #import "Activation.h"
 #import "Live.h"
+#include "WatchRetry.h"
 #import <Cocoa/Cocoa.h>
 #include "4DPluginAPI.h"
 #include <dlfcn.h>
@@ -10,9 +11,16 @@
 #include <mutex>
 #include <vector>
 
+@interface AXBWatchedWindow : NSObject {
+@public
+    AXBWatchRetry retry;
+}
+@end
+@implementation AXBWatchedWindow
+@end
+
 namespace {
 
-constexpr int kMaxUnattachedProbes = 6;
 constexpr PA_long32 kWatcherStackSize = 256 * 1024;
 
 static NSObject *WatcherLock = nil;
@@ -24,7 +32,7 @@ static BOOL WatcherThreadStarted = NO;
 static NSMutableArray<id> *WatcherObservers = nil;
 static dispatch_source_t WatcherRetryTimer = nil;
 static dispatch_source_t WatcherFallbackTimer = nil;
-static NSMapTable<NSWindow *, NSNumber *> *WindowProbeCounts = nil;
+static NSMapTable<NSWindow *, AXBWatchedWindow *> *WatchedWindows = nil;
 
 static std::mutex SignalMutex;
 static bool SignalPending = false;
@@ -35,7 +43,7 @@ static void EnsureWatcherState(void) {
     dispatch_once(&once, ^{
         WatcherLock = [NSObject new];
         WatcherObservers = [NSMutableArray new];
-        WindowProbeCounts = [NSMapTable weakToStrongObjectsMapTable];
+        WatchedWindows = [NSMapTable weakToStrongObjectsMapTable];
     });
 }
 
@@ -133,13 +141,17 @@ static void PokeWatcherWorker(void) {
 }
 
 static void WatcherRelayProcess(void) {
+    PA_long32 callWorkerID = 0;
     @autoreleasepool {
         auto cmdName = ToUnichars(@"CALL WORKER");
-        PA_long32 callWorkerID = PA_GetCommandID(cmdName.data());
-        PA_long32 myPID = PA_GetCurrentProcessNumber();
-        while (!PA_IsProcessDying()) {
+        callWorkerID = PA_GetCommandID(cmdName.data());
+    }
+    PA_long32 myPID = PA_GetCurrentProcessNumber();
+    while (!PA_IsProcessDying()) {
+        bool enabled = false;
+        // One pool for each pass: this process runs as long as 4D does.
+        @autoreleasepool {
             bool hasWork = false;
-            bool enabled = false;
             {
                 std::lock_guard<std::mutex> lock(SignalMutex);
                 if (SignalStop) break;
@@ -164,9 +176,9 @@ static void WatcherRelayProcess(void) {
                 PA_DisposeUnistring(&uWorker);
                 PA_DisposeUnistring(&uMethod);
             }
-            // Cooperative 4D sleep: 30 ticks (~500ms) while dormant, 10 ticks (~167ms) while active.
-            PA_PutProcessToSleep(myPID, enabled ? 10 : 30);
         }
+        // Cooperative 4D sleep: 30 ticks (~500ms) while dormant, 10 ticks (~167ms) while active.
+        PA_PutProcessToSleep(myPID, enabled ? 10 : 30);
     }
 }
 
@@ -191,6 +203,13 @@ static BOOL IsCandidateWindow(NSWindow *window) {
     return YES;
 }
 
+// Hold WatcherLock.
+static AXBWatchedWindow *Watched(NSWindow *window) {
+    AXBWatchedWindow *watched = [WatchedWindows objectForKey:window];
+    if (!watched) { watched = [AXBWatchedWindow new]; [WatchedWindows setObject:watched forKey:window]; }
+    return watched;
+}
+
 static void NoteWindowEvent(NSWindow *window, BOOL resetCount) {
     window = AXBLive(window);
     if (!IsCandidateWindow(window)) return;
@@ -198,32 +217,29 @@ static void NoteWindowEvent(NSWindow *window, BOOL resetCount) {
     BOOL shouldPoke = NO;
     @synchronized(WatcherLock) {
         if (WatcherStopped || !WatcherEnabled) return;
-        NSNumber *existing = [WindowProbeCounts objectForKey:window];
-        int count = resetCount ? 0 : (existing ? existing.intValue : -1);
-        if (count < 0 || resetCount) {
-            [WindowProbeCounts setObject:@(1) forKey:window];
-            shouldPoke = YES;
+        AXBWatchedWindow *watched = [WatchedWindows objectForKey:window];
+        if (!watched || resetCount) {
+            watched = Watched(window);
+            watched->retry.renew();
+            shouldPoke = watched->retry.shouldAsk(NSProcessInfo.processInfo.systemUptime);
         }
     }
     if (shouldPoke) PokeWatcherWorker();
 }
 
 static void ScanUnattachedWindowsOnMain(void) {
+    AXBDetachWithoutWindow();
     BOOL needsPoke = NO;
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     for (NSWindow *candidate in NSApp.windows) {
         NSWindow *window = AXBLive(candidate);
         if (!IsCandidateWindow(window)) continue;
         if (AXBWindowHasSession((__bridge void *)window)) {
-            @synchronized(WatcherLock) { [WindowProbeCounts removeObjectForKey:window]; }
+            @synchronized(WatcherLock) { Watched(window)->retry.sawSession(now); }
             continue;
         }
         @synchronized(WatcherLock) {
-            NSNumber *existing = [WindowProbeCounts objectForKey:window];
-            int count = existing ? existing.intValue : 0;
-            if (count < kMaxUnattachedProbes) {
-                [WindowProbeCounts setObject:@(count + 1) forKey:window];
-                needsPoke = YES;
-            }
+            if (Watched(window)->retry.shouldAsk(now)) needsPoke = YES;
         }
     }
     if (needsPoke) PokeWatcherWorker();
@@ -250,7 +266,7 @@ static void InstallObservers(void) {
     id closeObs = [center addObserverForName:NSWindowWillCloseNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         NSWindow *window = note.object;
         @synchronized(WatcherLock) {
-            if (window) [WindowProbeCounts removeObjectForKey:window];
+            if (window) [WatchedWindows removeObjectForKey:window];
         }
     }];
     [WatcherObservers addObject:closeObs];
@@ -266,10 +282,10 @@ static void InstallObservers(void) {
         CFArrayRef modes = CFRunLoopCopyAllModes(main);
         if (!modes) return;
         scanPending = YES;
-        CFRunLoopPerformBlock(main, modes, ^{
-            ScanUnattachedWindowsOnMain();
+        CFRunLoopPerformBlock(main, modes, AXBGuarded(^{
             scanPending = NO;
-        });
+            ScanUnattachedWindowsOnMain();
+        }));
         CFRelease(modes);
         CFRunLoopWakeUp(main);
     });
@@ -291,7 +307,7 @@ void AXBWatcherInitialize(NSString *structurePath) {
         WatcherConfirmed = NO;
         WatcherStopped = NO;
         WatcherThreadStarted = NO;
-        [WindowProbeCounts removeAllObjects];
+        [WatchedWindows removeAllObjects];
     }
     if (HasWatcherComponent(structurePath)) {
         StartRelayProcessInPluginInit();
@@ -340,10 +356,10 @@ void AXBWatcherActivate(void) {
             CFRunLoopRef mainLoop = CFRunLoopGetMain();
             CFArrayRef allModes = CFRunLoopCopyAllModes(mainLoop);
             if (allModes) {
-                CFRunLoopPerformBlock(mainLoop, allModes, ^{
+                CFRunLoopPerformBlock(mainLoop, allModes, AXBGuarded(^{
                     AXBGenericFormsSetSuppressed(NO);
                     AXBGenericFormsInitialize(fallbackStructure);
-                });
+                }));
                 CFRelease(allModes);
                 CFRunLoopWakeUp(mainLoop);
             }
@@ -373,7 +389,7 @@ void AXBWatcherShutdown(void) {
         WatcherRetryTimer = nil;
         fallback = WatcherFallbackTimer;
         WatcherFallbackTimer = nil;
-        [WindowProbeCounts removeAllObjects];
+        [WatchedWindows removeAllObjects];
     }
     if (retry) dispatch_source_cancel(retry);
     if (fallback) dispatch_source_cancel(fallback);

@@ -381,11 +381,14 @@ static const NSTimeInterval SettleInterval = 0.5;
         CFRunLoopRef main = CFRunLoopGetMain();
         CFArrayRef modes = CFRunLoopCopyAllModes(main);
         if (!modes) return;
-        CFRunLoopPerformBlock(main, modes, block);
+        CFRunLoopPerformBlock(main, modes, AXBGuarded(block));
         CFRelease(modes);
         CFRunLoopWakeUp(main);
     });
 }
+// Text is typed as two events a character, all queued at once: a longer one would hold up 4D's
+// event queue for minutes.
+static const NSUInteger TypedTextLimit = 10000;
 static void PostClick(NSWindow *window, NSPoint point, NSInteger clicks = 1, BOOL secondary = NO) {
     // An ordinary click, double click or secondary click, queued so 4D's own loop handles it
     // exactly as for the mouse.
@@ -576,6 +579,7 @@ static CALayer *ListLayer(AXBInternalFormElement *list) {
     }];
 }
 - (BOOL)editText:(NSString *)text inArea:(NSRect)area ofLayer:(CALayer *)layer movingPointer:(BOOL)pointer {
+    if (text.length > TypedTextLimit) return NO;
     // Line breaks and tabs would end or move the edit.
     for (NSUInteger i = 0; i < text.length; i++)
         if ([NSCharacterSet.controlCharacterSet characterIsMember:[text characterAtIndex:i]]) return NO;
@@ -617,7 +621,7 @@ static CALayer *ListLayer(AXBInternalFormElement *list) {
     return YES;
 }
 - (BOOL)replaceText:(NSString *)text inElement:(AXBInternalFormElement *)element {
-    if (!AXBActionsAllowed()) return NO;
+    if (!AXBActionsAllowed() || text.length > TypedTextLimit) return NO;
     NSWindow *window = AXBLive(self.formView.window);
     if (!window.isVisible || !window.isKeyWindow || !element.layer) return NO;
     // Type each character as an ordinary key event so 4D's own editor applies it.

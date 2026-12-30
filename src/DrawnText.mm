@@ -29,6 +29,9 @@ static NSMapTable *ImageThemed, *LayerThemed;
 // Each owner's observed layer names and observer.
 static NSMutableDictionary<NSString *, NSDictionary *> *Observers;
 static NSSet<NSString *> *ObservedNames;
+// Layers redrawn since the observers last ran, while a pass of theirs is scheduled.
+static NSHashTable<CALayer *> *RedrawnLayers;
+static BOOL ObserversScheduled;
 static BOOL Installed, Available;
 
 struct AXBTableGuard {
@@ -207,8 +210,9 @@ static OSStatus ObservedThemeText(CFTypeRef string, const CGRect *bounds, void *
     if (string && CFGetTypeID(string) == CFStringGetTypeID()) text = [(__bridge NSString *)string copy];
     else if (string && CFGetTypeID(string) == CFAttributedStringGetTypeID()) text = StringOf((CFAttributedStringRef)string);
     if (text.length && bounds && context) {
+        static NSPredicate *const NotEmpty = [NSPredicate predicateWithFormat:@"length > 0"];
         NSArray *words = [text componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        text = [[words filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]] componentsJoinedByString:@" "];
+        text = [[words filteredArrayUsingPredicate:NotEmpty] componentsJoinedByString:@" "];
         CGPoint corner = TopLeftPixel(context, bounds->origin), opposite = TopLeftPixel(context, CGPointMake(CGRectGetMaxX(*bounds), CGRectGetMaxY(*bounds)));
         CGRect box = CGRectStandardize(CGRectMake(corner.x, corner.y, opposite.x - corner.x, opposite.y - corner.y));
         RecordDraw(context, text, TopLeftPixel(context, CGPointMake(CGRectGetMinX(*bounds), CGRectGetMidY(*bounds))), YES, box);
@@ -265,21 +269,29 @@ static void RecordContents(CALayer *layer, id contents) {
         }
     }
     if (!changed || !name || ![names containsObject:name]) return;
-    // 4D's own modal loops do not drain the main dispatch queue. Schedule the observer in
-    // every mode the main run loop knows, including 4D's own.
-    __weak CALayer *weakLayer = layer;
-    CFRunLoopRef main = CFRunLoopGetMain();
-    CFArrayRef modes = CFRunLoopCopyAllModes(main);
-    if (!modes) return;
-    CFRunLoopPerformBlock(main, modes, ^{
-        CALayer *strong = weakLayer;
-        NSArray *current;
-        { AXBTableGuard guard; current = Observers.allValues; }
-        for (NSDictionary *entry in current)
-            if (strong && [entry[@"names"] containsObject:strong.name]) ((void (^)(CALayer *))entry[@"observer"])(strong);
+    // One pass serves every layer redrawn before it runs: while the main thread is busy, 4D's
+    // drawing threads can redraw the same layers thousands of times.
+    {
+        AXBTableGuard guard;
+        if (!RedrawnLayers) RedrawnLayers = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+        [RedrawnLayers addObject:layer];
+        if (ObserversScheduled) return;
+        ObserversScheduled = YES;
+    }
+    // 4D's own modal loops do not drain the main dispatch queue: run in every mode, including 4D's.
+    AXBRunOnMain(^{
+        NSArray *current, *redrawn;
+        {
+            AXBTableGuard guard;
+            ObserversScheduled = NO;
+            redrawn = RedrawnLayers.allObjects;
+            [RedrawnLayers removeAllObjects];
+            current = Observers.allValues;
+        }
+        for (CALayer *changedLayer in redrawn)
+            for (NSDictionary *entry in current)
+                if ([entry[@"names"] containsObject:changedLayer.name]) ((void (^)(CALayer *))entry[@"observer"])(changedLayer);
     });
-    CFRelease(modes);
-    CFRunLoopWakeUp(main);
 }
 
 struct AXBRebinding { const char *name; void *replacement; };

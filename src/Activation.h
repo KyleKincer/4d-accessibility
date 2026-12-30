@@ -17,6 +17,8 @@ void AXBActivationInitialize(void);
 // hooks and observers, and runs as without the plugin.
 BOOL AXBActivationIsOff(void);
 void AXBActivationShutdown(void);
+// Drops the blocks AXBWhenActive still holds.
+void AXBActivationForgetPending(void);
 // Thread-safe.
 BOOL AXBActivationIsActive(void);
 // Run on the main thread now if active, else once on activation. Blocks run in order.
@@ -25,9 +27,16 @@ void AXBWhenActive(dispatch_block_t block);
 void AXBActivationNoteRequest(void);
 // The mode and state, for diagnostics: for example "auto; active; VoiceOver".
 NSString *AXBActivationDescription(void);
+// The block, with a guard: an exception that unwinds out of a block on the main thread would end 4D.
+// The rest of that block's work is lost and the exception is logged.
+dispatch_block_t AXBGuarded(dispatch_block_t block);
 // Run a block on the main thread's next pass through any run-loop mode, from any thread. 4D's
 // own modal loops do not drain the main dispatch queue, so main-thread work must not use it.
 void AXBRunOnMain(dispatch_block_t block);
+// Deliver input on the main thread, after the blocks already waiting. It can open a dialog whose
+// modal loop runs inside it: unlike a queued block, this holds up neither the main queue nor the
+// blocks behind it, so the dialog is described while it is open.
+void AXBDeliverOnMain(dispatch_block_t block);
 // Run a block on the main thread and wait for it, at most timeout seconds when called from
 // another thread. Returns whether it ran. A main thread blocked on 4D can never deadlock it.
 BOOL AXBRunOnMainAndWait(dispatch_block_t block, NSTimeInterval timeout);

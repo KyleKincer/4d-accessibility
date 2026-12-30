@@ -1,3 +1,33 @@
+# 0.43.2, fewer hangs, exceptions and repeated work
+
+Found by reading the whole bridge after 0.43.1's crash. Each has a case in [test_stability.py](test_stability.py), which also builds an older checkout with `--source` to show what it did there. Times are from an Apple silicon Mac.
+
+**No longer ends 4D**
+
+- An accessibility client can ask whether the selected text of a field 4D draws, as in its Request window, or a list row's disclosure can be written. Before, the question overflowed the stack (`SIGSEGV`), with VoiceOver too.
+- An Objective-C exception in work the bridge queues for the main thread is logged and costs only that work.
+- `AXB Native layout` with half a surrogate pair, a project archive with a form entry that has no name, and a form property that is `null` are read as invalid or absent.
+- `AXB Form metadata` with half a surrogate pair finds no form.
+
+**No longer stops describing windows**
+
+- A press that opens a modal dialog no longer keeps that dialog from being described until it closes.
+- A window that 4D releases without closing gives its session back. Before, a new window at the same address could be refused with "window already has another session", and 64 such windows refused every later one.
+- A window whose content view 4D replaces is described again in the new one. Before, it stayed undescribed for as long as it was open.
+- Closing a database while the main thread is busy, then opening another, no longer tears down the new one's sessions, runs work left from the first, or describes the new project with the first one's forms.
+
+**Less work**
+
+- A form that keeps failing to start is retried more and more slowly, up to once a minute, instead of continuously.
+- An idle list box with more visible pages than one exchange carries goes quiet after about 2 seconds. Before, it kept exchanging for as long as it was open.
+- Drawing a tab or a drop-down list no longer searches the paints before it, also while the bridge is dormant: about 70 us less for each draw once 512 are waiting.
+- Many redraws of the same layers while the main thread is busy are handled in one pass: 2 observer calls for 5,001 redraws instead of 5,001.
+- Asking what changed after 200,000 object names takes 0.1 ms instead of 14 ms.
+
+**Limit:** text written through accessibility into a field that 4D draws itself is refused above 10,000 characters.
+
+Upgrade the plugin and compiled component together. Quit and reopen 4D: a running 4D keeps the old plugin.
+
 # 0.43.1, a closing window no longer makes the bridge end 4D
 
 - **The bridge no longer aborts 4D when a window closes while an accessibility client is reading another.** 4D can release a window's last reference on one of its own threads. AppKit then leaves the window waiting for the main thread to deallocate it, still reachable from its views. In every earlier version with tab support, the bridge's next refresh of any open window, or its next focus read, made a weak reference to that dying window, which macOS answers by ending the process: `Cannot form weak reference to instance ... of class NSKVONotifying_V4DNSWindow`. The crash report shows `SIGABRT` with `DrainPaints` in `AccessibilityBridge`. VoiceOver does not have to be running: any client that has read a 4D window's contents makes the bridge active.

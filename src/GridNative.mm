@@ -1,6 +1,8 @@
 #import "BridgePrivate.h"
 #import "Grid.h"
 #import "Identifiers.h"
+#import "Activation.h"
+#import "DrawnText.h"
 
 // A full-array request is truthful. Indexed AX requests resolve only their
 // requested slice, and no native getter waits for the 4D form process.
@@ -845,12 +847,12 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     self.valueNotificationScheduled = YES;
     __weak AXBGridNode *weakTable = self;
     NSTimeInterval delay = MAX(0, deadline - NSProcessInfo.processInfo.systemUptime);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), AXBGuarded(^{
         AXBGridNode *table = weakTable;
         if (!table) return;
         table.valueNotificationScheduled = NO;
         [table drainValueNotificationsAtTime:NSProcessInfo.processInfo.systemUptime];
-    });
+    }));
 }
 - (void)drainValueNotificationsAtTime:(NSTimeInterval)now {
     for (AXBGridCell *cell in self.pendingValueNotifications.keyEnumerator.allObjects) {
@@ -883,8 +885,13 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     // Warm only the actual viewport through the same bounded request queue.
     // Opening a table should not first announce placeholder text for cells
     // that have already been visible for several form cycles.
+    // A page read since the form last changed is current: asking again for being half a second old
+    // would, once the viewport has more pages than one exchange carries, never end. The second after
+    // a change covers a page 4D read before it.
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    NSTimeInterval idle = AXBDrawnTextAvailable() ? 30 : 5, current = MAX(AXBCurrentChanges().changedAt + 1, now - idle);
     for (NSString *row in descriptor[@"visible"]) if (!AXBGridRowIsGroup(descriptor, row))
-        for (NSString *column in descriptor[@"frames"][row]) (void)[grid cellForRow:row column:column now:NSProcessInfo.processInfo.systemUptime];
+        for (NSString *column in descriptor[@"frames"][row]) [grid warmRow:row column:column since:current now:now];
     BOOL orderChanged = ![self.lastDescriptor[@"order"] isEqual:descriptor[@"order"]];
     if (orderChanged) {
         for (NSString *key in [self.rowRegistry.allKeys copy]) if ([grid indexOfRow:key] == NSNotFound) {
@@ -958,7 +965,8 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
         (!AXBGridSelectionKnown(self.lastDescriptor) || ![self.lastDescriptor[@"selected"] isEqual:descriptor[@"selected"]]))
         NSAccessibilityPostNotification(self, NSAccessibilitySelectedRowsChangedNotification);
     if (self.lastDescriptor && ![(self.lastDescriptor[@"outline"] ?: @{}) isEqual:(descriptor[@"outline"] ?: @{})]) {
-        for (NSString *key in self.rowRegistry) {
+        // A client answering a notification can ask for a row, which registers it.
+        for (NSString *key in self.rowRegistry.allKeys) {
             NSDictionary *before = self.lastDescriptor[@"outline"][key], *after = descriptor[@"outline"][key];
             if (before && after && ![before isEqual:after]) {
                 AXBGridRow *row = self.rowRegistry[key];

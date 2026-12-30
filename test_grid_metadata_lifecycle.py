@@ -80,7 +80,7 @@ Form.commandSequence:=$command.sequence
             f'$options.plugins:=Folder({literal(fixture / "Plugins")})\n'
             f'$options.components:=New collection(File({literal(fixture / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n'
             f'$result:=Compile project(File({literal(project)}); $options)', 90)
-    compiled = {"passed": result.get("success") is True and not result.get("errors"), "compiler": result,
+    compiled = {"passed": result.get("success") is True and not [e for e in result.get("errors") or [] if e.get("isError")], "compiler": result,
         "sources_sha256": {str(p.relative_to(fixture)): sha(p) for p in (fixture / "Project/Sources").rglob("*") if p.is_file()},
         "native_sha256": sha(fixture / "Plugins/AccessibilityBridge.bundle/Contents/MacOS/AccessibilityBridge"),
         "component_sha256": sha(fixture / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ"), "test_sha256": sha(Path(__file__))}

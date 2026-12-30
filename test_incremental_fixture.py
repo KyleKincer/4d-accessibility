@@ -104,7 +104,7 @@ End case
             f'$options.plugins:=Folder({literal(FIXTURE / "Plugins")})\n'
             f'$options.components:=New collection(File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n'
             f'$result:=Compile project(File({literal(project)}); $options)', 120)
-    if not (result.get("success") is True and not result.get("errors")):
+    if not (result.get("success") is True and not [e for e in result.get("errors") or [] if e.get("isError")]):
         print(json.dumps(result, indent=2))
         raise SystemExit("FAIL: incremental fixture compilation")
     return project

@@ -4,9 +4,12 @@
 #import <objc/runtime.h>
 #include <cmath>
 #include <atomic>
+#include <map>
+#include <tuple>
 
 static NSMapTable<NSWindow *, NSMutableArray<NSDictionary *> *> *layouts;
 static NSMapTable<NSWindow *, NSMutableDictionary<NSString *, NSDictionary *> *> *layoutOwners;
+// By the layout's identity: a dictionary's hash is its count, the same for every layout.
 static NSMapTable<NSDictionary *, NSView *> *paintViews;
 static NSHashTable<NSWindow *> *observedWindows;
 static NSHashTable<NSWindow *> *restartWindows;
@@ -18,7 +21,18 @@ static NSHashTable<NSWindow *> *restartWindows;
 @implementation AXBTabPaint
 @end
 static NSObject *paintLock;
-static NSMutableArray<AXBTabPaint *> *pendingPaints;
+// Paints waiting for the main thread, by where they were drawn, with each kind's in drawing order.
+// While dormant nothing drains them, so every draw meets a full list: it must not search it.
+struct AXBPaintPlace {
+    const void *view; double x, y;
+    bool operator<(const AXBPaintPlace &other) const { return std::tie(view, x, y) < std::tie(other.view, other.x, other.y); }
+};
+struct AXBPendingPaint { AXBTabPaint *paint; uint64_t order; bool popup; };
+static const size_t PendingLimit = 512; // Of each kind: grid popups must not consume the tab strip's paint budget.
+// Never destroyed: 4D's drawing threads can still draw while the process exits.
+[[clang::no_destroy]] static std::map<AXBPaintPlace, AXBPendingPaint> pendingPaints;
+[[clang::no_destroy]] static std::map<uint64_t, AXBPaintPlace> pendingOrder[2];
+static uint64_t paintOrder;
 static NSUInteger paintEpoch;
 static NSString * const DrawingKey = @"io.github.kylekincer.AccessibilityBridge.tabDrawing";
 static NSUInteger serial;
@@ -27,7 +41,8 @@ static BOOL hooksInstalled;
 static std::atomic_bool observing{false};
 
 static NSString *JSON(id object) {
-    NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:nil];
+    NSData *data = [NSJSONSerialization isValidJSONObject:object] ? [NSJSONSerialization dataWithJSONObject:object options:0 error:nil] : nil;
+    if (!data) return @"{\"ok\":false,\"error\":\"invalidLayout\"}";
     return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
 }
 static NSArray *RectJSON(NSRect rect) { return @[@(rect.origin.x), @(rect.origin.y), @(rect.size.width), @(rect.size.height)]; }
@@ -41,15 +56,14 @@ static BOOL Number(id value) {
         std::isfinite([value doubleValue]);
 }
 static BOOL OwnedControlCell(NSCell *cell, NSView *view) {
+    if ([view isKindOfClass:NSControl.class] && ((NSControl *)view).cell == cell) return YES;
     NSView *owner = cell.controlView;
-    return ([owner isKindOfClass:NSControl.class] && ((NSControl *)owner).cell == cell) ||
-        ([view isKindOfClass:NSControl.class] && ((NSControl *)view).cell == cell);
+    return owner != view && [owner isKindOfClass:NSControl.class] && ((NSControl *)owner).cell == cell;
 }
-static NSUInteger EvictionIndex(NSArray *items, NSString *kind, BOOL queued) {
+static NSUInteger EvictionIndex(NSArray<NSDictionary *> *items, NSString *kind) {
     NSUInteger count = 0, first = NSNotFound;
     for (NSUInteger i = 0; i < items.count; ++i) {
-        NSDictionary *layout = queued ? ((AXBTabPaint *)items[i]).layout : items[i];
-        if (![layout[@"kind"] isEqual:kind]) continue;
+        if (![items[i][@"kind"] isEqual:kind]) continue;
         if (first == NSNotFound) first = i;
         ++count;
     }
@@ -70,29 +84,43 @@ static void QueuePaint(NSView *view, NSDictionary *layout, NSUInteger epoch) {
     if (!view) return;
     AXBTabPaint *paint = [AXBTabPaint new];
     paint.view = view; paint.epoch = epoch; paint.layout = layout;
-    // Retain no canvas, cell or window. Bound drawing before registration too.
+    NSArray *anchor = layout[@"anchor"];
+    // Retain no canvas, cell or window. The view's address is only compared: loading another
+    // paint's view here could make this drawing thread the last to release it.
+    AXBPaintPlace place = {(__bridge const void *)view, [anchor[0] doubleValue], [anchor[1] doubleValue]};
+    bool popup = [layout[@"kind"] isEqual:@"popup"];
     @synchronized(paintLock) {
         if (epoch != paintEpoch) return;
-        NSIndexSet *previous = [pendingPaints indexesOfObjectsPassingTest:^BOOL(AXBTabPaint *item, NSUInteger index, BOOL *stop) {
-            (void)index; (void)stop;
-            return item.view == view && [item.layout[@"anchor"] isEqual:layout[@"anchor"]];
-        }];
-        [pendingPaints removeObjectsAtIndexes:previous];
-        NSUInteger eviction = EvictionIndex(pendingPaints, layout[@"kind"], YES);
-        if (eviction != NSNotFound) [pendingPaints removeObjectAtIndex:eviction];
-        [pendingPaints addObject:paint];
+        auto previous = pendingPaints.find(place);
+        if (previous != pendingPaints.end()) {
+            pendingOrder[previous->second.popup].erase(previous->second.order);
+            pendingPaints.erase(previous);
+        }
+        auto &order = pendingOrder[popup];
+        if (order.size() >= PendingLimit) {
+            auto oldest = pendingPaints.find(order.begin()->second);
+            pendingPaints.erase(oldest);
+            order.erase(order.begin());
+        }
+        order[++paintOrder] = place;
+        pendingPaints[place] = {paint, paintOrder, popup};
     }
 }
+static void ClearPending(void) { pendingPaints.clear(); pendingOrder[0].clear(); pendingOrder[1].clear(); }
 static void DrainPaints(void) {
     if (!NSThread.isMainThread) return;
-    NSArray<AXBTabPaint *> *paints;
+    NSMutableArray<AXBTabPaint *> *paints = [NSMutableArray new];
     NSUInteger epoch;
     @synchronized(paintLock) {
-        paints = [pendingPaints copy]; [pendingPaints removeAllObjects]; epoch = paintEpoch;
+        std::map<uint64_t, AXBTabPaint *> drawn;
+        for (const auto &pending : pendingPaints) drawn[pending.second.order] = pending.second.paint;
+        for (const auto &paint : drawn) [paints addObject:paint.second];
+        ClearPending(); epoch = paintEpoch;
     }
     if (!layouts) layouts = [NSMapTable weakToStrongObjectsMapTable];
     if (!layoutOwners) layoutOwners = [NSMapTable weakToStrongObjectsMapTable];
-    if (!paintViews) paintViews = [NSMapTable weakToWeakObjectsMapTable];
+    if (!paintViews) paintViews = [[NSMapTable alloc] initWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                                                                  valueOptions:NSPointerFunctionsWeakMemory capacity:0];
     for (AXBTabPaint *paint in paints) {
         // Another window than the one being described: a paint can outlive its window's last
         // reference, since 4D draws and releases windows on its own threads.
@@ -107,7 +135,7 @@ static void DrainPaints(void) {
             (void)index; (void)stop; return [item[@"anchor"] isEqual:layout[@"anchor"]];
         }];
         [windowLayouts removeObjectsAtIndexes:previous];
-        NSUInteger eviction = EvictionIndex(windowLayouts, layout[@"kind"], NO);
+        NSUInteger eviction = EvictionIndex(windowLayouts, layout[@"kind"]);
         if (eviction != NSNotFound) {
             [[layoutOwners objectForKey:window] removeObjectForKey:JSON(windowLayouts[eviction][@"anchor"])];
             [windowLayouts removeObjectAtIndex:eviction];
@@ -123,7 +151,7 @@ static void DrainPaints(void) {
 void AXBLayoutInitialize(void) {
     if (hooksInstalled || !AXBHooksAllowed()) return;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ paintLock = [NSObject new]; pendingPaints = [NSMutableArray new]; });
+    dispatch_once(&once, ^{ paintLock = [NSObject new]; });
     Class cls = NSSegmentedCell.class, segmentClass = NSSegmentedCell.class;
     SEL draw = @selector(drawWithFrame:inView:), segment = @selector(drawSegment:inFrame:withView:);
     Method drawMethod = class_getInstanceMethod(cls, draw), segmentMethod = class_getInstanceMethod(segmentClass, segment);
@@ -247,7 +275,7 @@ void AXBLayoutForget(NSWindow *window) {
 }
 void AXBLayoutShutdown(void) {
     observing.store(false);
-    @synchronized(paintLock) { ++paintEpoch; [pendingPaints removeAllObjects]; }
+    @synchronized(paintLock) { ++paintEpoch; ClearPending(); }
     if (NSThread.isMainThread) { [layouts removeAllObjects]; [layoutOwners removeAllObjects]; [paintViews removeAllObjects]; [observedWindows removeAllObjects]; [restartWindows removeAllObjects]; }
     if (!hooksInstalled) return;
     Class cls = NSSegmentedCell.class;
@@ -268,7 +296,9 @@ NSString *AXBReadNativeLayout(void *nativeWindow, NSString *request) {
     for (NSWindow *candidate in NSApp.windows) if ((__bridge void *)candidate == nativeWindow) { window = AXBLive(candidate); break; }
     NSArray *candidates = [layouts objectForKey:window];
     if (!window || !candidates || ![observedWindows containsObject:window]) return JSON(@{@"ok": @NO, @"error": @"inactiveLayoutWindow"});
-    NSDictionary *input = [NSJSONSerialization JSONObjectWithData:[request dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    // Text cut inside a character, as Substring through an emoji leaves, has no UTF-8 form.
+    NSData *data = [request dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *input = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     if (![input isKindOfClass:NSDictionary.class]) return JSON(@{@"ok": @NO, @"error": @"invalidLayoutRequest"});
     if (input[@"operation"]) {
         if (![input[@"operation"] isEqual:@"restart"]) return JSON(@{@"ok": @NO, @"error": @"invalidLayoutRequest"});

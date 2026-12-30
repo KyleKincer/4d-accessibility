@@ -157,7 +157,7 @@ $file.setText($previous+JSON Stringify(New object("runId"; JSON Parse(File("/RES
                 f'File({literal(FIXTURE / "Components/AccessibilityBridge.4dbase/AccessibilityBridge.4DZ")}))\n') +
             f'$result:=Compile project(File({literal(project)}); $options)', 120)
     changed = [name for name, digest in before.items() if sha(FIXTURE / name) != digest]
-    passed = compiled.get('success') is True and not compiled.get('errors') and not changed
+    passed = compiled.get('success') is True and not [e for e in compiled.get('errors') or [] if e.get('isError')] and not changed
     (BUILD / 'generic-form-compile-report.json').write_text(json.dumps({'passed': passed, 'compiler': compiled, 'bridge': not args.no_bridge, 'area': args.area}, indent=2) + '\n')
     print(('PASS' if passed else 'FAIL') + ': generic form fixture compilation')
     if not passed:

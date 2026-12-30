@@ -45,7 +45,12 @@ static void ReadNativeFocus(void *parameter) {
     @autoreleasepool {
         AXBFocusRequest *request;
         @synchronized(focusRequestLock) { request = focusRequests[@(reinterpret_cast<uintptr_t>(parameter))]; }
-        if (request) request.result = request.layout ? AXBReadNativeLayout(request.nativeWindow, request.layout) : AXBNativeFocus(request.nativeWindow);
+        // 4D calls this outside PluginMain, on its main process: an exception here would end it.
+        @try {
+            if (request) request.result = request.layout ? AXBReadNativeLayout(request.nativeWindow, request.layout) : AXBNativeFocus(request.nativeWindow);
+        } @catch (NSException *exception) {
+            (void)exception;
+        }
     }
 }
 extern "C" void PluginMain(PA_long32 selector, PA_PluginParameters parameters) {

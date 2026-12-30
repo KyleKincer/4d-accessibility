@@ -46,13 +46,15 @@ BOOL AXBAttributeIsSettable(id<NSAccessibility> element, NSString *attribute);
 @property(nonatomic, strong) NSArray *comboWindowChildren;
 @property(nonatomic) BOOL comboWindowAccessible;
 @property(nonatomic, strong) NSArray *focusObservers;
+// The window this was attached to. Unlike `window`, it outlasts a content view 4D replaces.
+@property(nonatomic, weak) NSWindow *attachedWindow;
 @property(nonatomic, weak) id nativeFocus;
 @property(nonatomic, strong) id menuFocus;
 @property(nonatomic, strong) NSDictionary *popupRequest;
 @property(nonatomic, strong) NSMenu *adoptedMenu;
 @property(nonatomic, strong) id menuNativeParent;
 @property(nonatomic, strong) NSMenu *choiceMenu;
-@property(nonatomic, weak) AXBNode *choiceNode;
+@property(nonatomic, strong) NSNumber *chosen; // Picked in choiceMenu, which is still open.
 @property(nonatomic, strong) NSDictionary *pictureChoice;
 @property(nonatomic) BOOL live;
 @property(nonatomic) BOOL omitOutsideWindow;
