@@ -90,7 +90,7 @@ For ($row; 1; $rowCount)
  End if
  $labels:=New collection
  For each ($column; $options.labelColumns)
-  If ((AL_GetColumnLongProperty($area; $column.column; ALP_Column_Visible)=1) & (AL_GetCellLongProperty($area; $row; $column.column; ALP_Cell_Invisible)=0))
+  If ((AL_GetColumnLongProperty($area; $column.column; ALP_Column_Visible)=1) & (AL_GetCellLongProperty($area; $row; $column.column; ALP_Cell_Invisible)=0) & Not(AXB_ALPProtected($area; $row; $column.column)))
    $text:=AL_GetCellTextProperty($area; $row; $column.column; ALP_Cell_FormattedValue)
    If ($text#"")
     $labels.push($text)

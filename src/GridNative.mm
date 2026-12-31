@@ -105,6 +105,8 @@ BOOL AXBGridElementBelongsToView(id element, AXBWindowView *view) {
 - (NSDictionary *)value;
 // The cell holding 4D's focus, also while 4D is in the background: its editor's text is what it shows.
 - (BOOL)holdsFocus;
+// A password: neither its text nor its length is published, closed or open for typing.
+- (BOOL)isProtected;
 - (BOOL)canEdit;
 - (BOOL)pressAwaitsValue;
 - (BOOL)canDisclose;
@@ -200,6 +202,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     return [self.table.grid cellForRow:self.row.key column:self.columnKey now:NSProcessInfo.processInfo.systemUptime];
 }
 - (id)accessibilityValue {
+    if ([self isProtected]) return @"";
     NSDictionary *focus = self.holdsFocus ? self.table.grid.descriptor[@"focused"] : nil;
     id value = focus[@"value"] ?: self.value[@"value"];
     if (!value && self.isAccessibilityElement) {
@@ -221,6 +224,9 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 - (BOOL)canEdit { return [self placeAllowsEditing] && [self.value[@"editable"] boolValue]; }
 // Until its value is loaded, a cell that may be editable cannot say what a press on it does.
 - (BOOL)pressAwaitsValue { return [self placeAllowsEditing] && !self.value; }
+- (BOOL)isProtected {
+    return (self.holdsFocus && [self.table.grid.descriptor[@"focused"][@"protected"] boolValue]) || [self.value[@"protected"] boolValue];
+}
 - (BOOL)isWidget { return [@[@"checkbox", @"popup", @"button"] containsObject:self.value[@"role"] ?: @""]; }
 - (BOOL)canFocus { return [self canEdit] && (!self.value[@"focusable"] || [self.value[@"focusable"] boolValue]); }
 - (BOOL)canDisclose { return self.isAccessibilityEnabled && [self.row canDisclose]; }
@@ -423,8 +429,8 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 - (AXBWindowView *)owner { return self.table.owner; }
 - (NSDictionary *)data {
     NSDictionary *focus = self.cell.holdsFocus ? self.table.grid.descriptor[@"focused"] : nil;
-    NSMutableDictionary *data = [@{@"editable": @([self.cell canEdit] && focus[@"selection"]), @"protected": @NO} mutableCopy];
-    if (focus[@"selection"]) data[@"selection"] = focus[@"selection"];
+    NSMutableDictionary *data = [@{@"editable": @([self.cell canEdit] && focus[@"selection"]), @"protected": @([self.cell isProtected])} mutableCopy];
+    if (focus[@"selection"] && ![self.cell isProtected]) data[@"selection"] = focus[@"selection"];
     return data;
 }
 - (BOOL)isAccessibilityElement { return self.live && self.cell.isAccessibilityElement && ![self.cell isWidget]; }
@@ -441,8 +447,10 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     NSUInteger column = [self.table.grid indexOfColumn:self.cell.columnKey];
     return column != NSNotFound && [self.table.grid.descriptor[@"columns"][column][@"editable"] boolValue] ? NSAccessibilityTextFieldRole : NSAccessibilityStaticTextRole;
 }
+- (NSString *)accessibilitySubrole { return [self.accessibilityRole isEqual:NSAccessibilityTextFieldRole] ? [super accessibilitySubrole] : nil; }
 - (NSString *)accessibilityLabel { return [self.accessibilityRole isEqual:NSAccessibilityTextFieldRole] ? [self.table column:self.cell.columnKey].accessibilityLabel : nil; }
 - (id)accessibilityValue {
+    if ([self.cell isProtected]) return @"";
     NSDictionary *focus = self.cell.holdsFocus ? self.table.grid.descriptor[@"focused"] : nil;
     return focus[@"value"] ?: self.cell.accessibilityValue;
 }

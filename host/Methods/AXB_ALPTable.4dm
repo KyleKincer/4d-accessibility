@@ -34,13 +34,21 @@ For ($row; 1; Size of array($keys->))
  $rowID:=$tableID+"."+$keys->{$row}
  $rowHeight:=AL_GetRowRealProperty($area; $row; ALP_Row_Height)
  $rowTop:=$listTop+AL_GetRowRealProperty($area; $row; ALP_Row_RowOffset)-AL_GetAreaRealProperty($area; ALP_Area_ScrollTop)
- $label:=AL_GetCellTextProperty($area; $row; 1; ALP_Cell_FormattedValue)+"; "+AL_GetCellTextProperty($area; $row; 2; ALP_Cell_FormattedValue)
+ $label:=""
+ For ($column; 1; 2)
+  If (Not(AXB_ALPProtected($area; $row; $column)))
+   $label:=$label+Choose($column=2; "; "; "")+AL_GetCellTextProperty($area; $row; $column; ALP_Cell_FormattedValue)
+  End if
+ End for
  $node:=New object("id"; $rowID; "parent"; $tableID; "role"; "row"; "label"; $label; "value"; $label; "index"; $row-1; "selected"; Find in array($selected; $row)>0; "enabled"; $table.enabled; "visible"; $table.visible & (AL_GetRowLongProperty($area; $row; ALP_Row_Hide)=0); "frame"; New collection($listLeft; $rowTop; $width; $rowHeight); "clip"; New collection($listLeft; $listTop; $width; $height))
  $nodes.push($node)
  $cellLeft:=$listLeft-AL_GetAreaRealProperty($area; ALP_Area_ScrollLeft)
  For ($column; 1; 2)
   $cellWidth:=AL_GetColumnRealProperty($area; $column; ALP_Column_Width)
-  $text:=AL_GetCellTextProperty($area; $row; $column; ALP_Cell_FormattedValue)
+  $text:=""
+  If (Not(AXB_ALPProtected($area; $row; $column)))
+   $text:=AL_GetCellTextProperty($area; $row; $column; ALP_Cell_FormattedValue)
+  End if
   $nodes.push(New object("id"; $rowID+".c"+String($column); "parent"; $rowID; "role"; "cell"; "label"; Choose($column=1; "Item"; "Description"); "value"; $text; "enabled"; False; "visible"; $node.visible; "frame"; New collection($cellLeft; $rowTop; $cellWidth; $rowHeight)))
   $cellLeft:=$cellLeft+$cellWidth
  End for

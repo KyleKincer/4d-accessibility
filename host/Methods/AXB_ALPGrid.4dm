@@ -6,8 +6,8 @@ var $rows; $columns; $selected; $visible; $rowLayout; $columnLayout; $bindings; 
 var $handle; $keys; $previous : Pointer
 var $area; $error; $count; $columnCount; $row; $i; $number; $originX; $originY; $locked; $keyColumn; $entryRow; $entryColumn; $display; $entry; $kind; $visibleIndex : Integer
 var $left; $top; $width; $height; $scrollTop; $scrollLeft; $offset; $columnLeft; $columnWidth; $rowTop; $rowHeight; $headerHeight; $lockedRight; $x; $y; $right; $bottom : Real
-var $name; $key; $id; $label; $orderState : Text
-var $rebound; $typed; $editable; $checkbox; $focusable; $positional; $calculated; $fallbackEmpty : Boolean
+var $name; $key; $id; $label; $orderState; $format : Text
+var $rebound; $typed; $editable; $checkbox; $focusable; $positional; $calculated; $fallbackEmpty; $secret : Boolean
 ARRAY LONGINT($grid; 0)
 ARRAY LONGINT($selection; 0)
 ARRAY LONGINT($levels; 0)
@@ -128,6 +128,27 @@ If (Not($positional))
    return
   End if
  End if
+End if
+If (Not($positional))
+ // Each row's identifier holds its key, so a password's cannot serve. The first row tells the
+ // column's settings, and each row its own format.
+ For ($row; 1; $count)
+  $secret:=False
+  If ($row=1)
+   $secret:=AXB_ALPProtected($area; $row; $keyColumn)
+  Else
+   $format:=""
+   $error:=AL_GetCellPtrProperty($area; $row; $keyColumn; ALP_Cell_FormatResolved; ->$format)
+   $secret:=$error#0
+   If (Length($format)=1)
+    $secret:=$secret | (Character code($format)=8226)
+   End if
+  End if
+  If ($secret)
+   $node.label:=$options.label+": row keys are protected text"
+   return
+  End if
+ End for
 End if
 $error:=AL_GetObjects($area; ALP_Object_Grid; $grid)
 If ($error#0)
@@ -394,6 +415,10 @@ If ((AL_GetAreaLongProperty($area; ALP_Area_Selected)=1) & (AL_GetAreaLongProper
    End if
   Else
    $editor:=AXB_ALPEditor($cell; "read"; Null)
+   If ($editor.protected=True)
+    // The open cell is known, its text is not: only that it is a secure field is published.
+    $node.editor:=New object("row"; $cell.row; "column"; $cell.column; "protected"; True)
+   End if
    If ($editor.active)
     $node.editor:=New object("row"; $cell.row; "column"; $cell.column; "value"; $editor.text; "selection"; New collection($editor.start-1; $editor.end-$editor.start))
    End if

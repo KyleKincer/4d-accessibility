@@ -32,7 +32,8 @@ If ((AL_GetAreaLongProperty($area; ALP_Area_EntryRow)#$row) | (AL_GetAreaLongPro
 End if
 // The vendor's password format also applies inside its editor. Never read
 // EntryText for a protected cell, even when the user focused it directly.
-If (AL_GetCellTextProperty($area; $row; $column.number; ALP_Cell_FormatResolved)=Char(8226))
+If (AXB_ALPProtected($area; $row; $column.number))
+ $result.protected:=True
  return
 End if
 $mode:=AL_GetCellLongProperty($area; $row; $column.number; ALP_Cell_Enterable)

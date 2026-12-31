@@ -237,6 +237,8 @@ NSString *AXBValidateGrid(id descriptor) {
         id focused = descriptor[@"focused"];
         if (![focused isKindOfClass:NSDictionary.class] || ![rows containsObject:focused[@"row"]] || ![columns containsObject:focused[@"column"]]) return @"invalid focused grid cell";
         if (AXBGridRowIsGroup(descriptor, focused[@"row"])) return @"outline groups cannot expose a backing editor";
+        if (focused[@"protected"] && !Bool(focused[@"protected"])) return @"invalid focused grid cell";
+        if ([focused[@"protected"] boolValue] && (focused[@"value"] || focused[@"selection"])) return @"a protected grid editor must omit its text";
         if (focused[@"value"] && !Text(focused[@"value"], AXBLimits::text)) return @"invalid grid editor text";
         if (focused[@"selection"]) {
             id range = focused[@"selection"];
@@ -260,6 +262,8 @@ NSString *AXBValidateGridPage(id page) {
                 !Text(cell[@"value"], AXBLimits::text) || !Bool(cell[@"enabled"]) || !Bool(cell[@"editable"])) return @"invalid grid cell";
             if (cell[@"role"] && ![@[@"text", @"checkbox", @"popup", @"button"] containsObject:cell[@"role"]]) return @"invalid grid cell role";
             if (cell[@"label"] && !Text(cell[@"label"], 512)) return @"invalid grid cell label";
+            if (cell[@"protected"] && !Bool(cell[@"protected"])) return @"invalid grid cell protection";
+            if ([cell[@"protected"] boolValue] && ([cell[@"value"] length] || [cell[@"editable"] boolValue] || cell[@"checked"])) return @"a protected grid cell must omit its value";
             if (cell[@"focusable"] && !Bool(cell[@"focusable"])) return @"invalid grid cell focus capability";
             if ([cell[@"role"] isEqual:@"checkbox"]) {
                 if (!Integer(cell[@"checked"]) || [cell[@"checked"] integerValue] > 2) return @"invalid grid checkbox state";

@@ -76,7 +76,7 @@ Column metadata rules:
 - A row-based formula must read an array that AreaList sorts together with the grid, or resolve `$1.key` in the model. An unbound parallel array can describe the wrong row after sorting.
 - Custom descriptions are read-only.
 - A decorative column is omitted from the tree while retaining its width for neighboring cells.
-- Hidden and password-formatted cells never call the value formula or publish their contents. Attributed text is published without its formatting markup.
+- Hidden and password-formatted cells never call the value formula or publish their contents. A password format counts on the cell, on its column or as the area's default for the column's type, and so does the old `%password` font on the cell, its row or its column. Such a cell is empty, so its length is not published either, and in an editable column it is a secure text field, closed or open for typing. A cell whose own format replaces its column's password format stays withheld, and so does one whose format cannot be read. A password column cannot supply the row keys. Attributed text is published without its formatting markup.
 - `automationKey` replaces the `column.N` locator segment; see [stable column locators](GRIDS.md#describe-custom-native-grid-columns).
 
 ## Edit and select
