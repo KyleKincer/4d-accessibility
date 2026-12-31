@@ -33,6 +33,12 @@ If ($operation="probe")
  If (($area=0) || (AL_GetAreaLongProperty($area; ALP_Area_IsArea)#1))
   return
  End if
+ $error:=AL_GetAreaPtrProperty($area; ALP_Area_DataSource; ->$kind)
+ If (($error=0) & (New collection(1; 3; 4).indexOf($kind)>=0))
+  // Named as one table: its rows are never read, so their number does not matter.
+  $result.isAreaList:=True
+  return
+ End if
  If ((AL_GetAreaLongProperty($area; ALP_Area_Transposed)#0) | (AL_GetAreaLongProperty($area; ALP_Area_SelType)#0) | (AL_GetAreaLongProperty($area; ALP_Area_RowsInGrid)#1) | (AL_GetAreaLongProperty($area; ALP_Area_DontSortArrays)#0))
   return
  End if
@@ -67,6 +73,13 @@ If (New collection(Is real; Is integer; Is longint).indexOf(Value type($handle->
 End if
 $area:=$handle->
 If (($area=0) || (AL_GetAreaLongProperty($area; ALP_Area_IsArea)#1))
+ return
+End if
+$error:=AL_GetAreaPtrProperty($area; ALP_Area_DataSource; ->$kind)
+If (($error=0) & (New collection(1; 3; 4).indexOf($kind)>=0))
+ // Records, a collection or an entity selection: only AreaList can read those rows.
+ $node.label:=$options.label
+ $node.enabled:=OBJECT Get enabled(*; $name)
  return
 End if
 If ((AL_GetAreaLongProperty($area; ALP_Area_Transposed)#0) | (AL_GetAreaLongProperty($area; ALP_Area_SelType)#0) | (AL_GetAreaLongProperty($area; ALP_Area_RowsInGrid)#1) | (AL_GetAreaLongProperty($area; ALP_Area_DontSortArrays)#0))
@@ -244,6 +257,15 @@ For ($i; 1; Size of array($grid))
   End if
   $calculated:=False
   $fallbackEmpty:=False
+  If (Not(Is nil pointer($sources{$number})))
+   // A database field, or a variable that is not an array: the rows are records or entities, which
+   // only AreaList can read. The area stays one table. Size of array would raise an error.
+   If (New collection(Text array; Real array; Integer array; LongInt array; Boolean array; Date array; Time array; Picture array; Pointer array; Object array; Blob array; Array 2D; String array).indexOf(Type($sources{$number}->))<0)
+    $node.label:=$options.label
+    $node.enabled:=OBJECT Get enabled(*; $name)
+    return
+   End if
+  End if
   If (Is nil pointer($sources{$number}))
    If ($metadata.value=Null)
     $fallbackEmpty:=True
@@ -262,7 +284,7 @@ For ($i; 1; Size of array($grid))
      return
     End if
    End if
-   If (Not($fallbackEmpty) & Not($calculated) & (Size of array($sources{$number}->)#$count))
+   If (Not($fallbackEmpty) && Not($calculated) && (Size of array($sources{$number}->)#$count))
     return
    End if
   End if

@@ -367,7 +367,9 @@ For each ($name; $configured)
      return $reply
     End if
     If (($options.auto=True) && ($reply.nodes.length>0) && ($reply.nodes[0].grid=Null) && ($state.suspended#True))
-     continue
+     // Its cells cannot be read: the area is named, as one table.
+     $reply.nodes[0].label:=$options.label
+     $reply.nodes[0].enabled:=OBJECT Get enabled(*; $name)
     End if
     $result.nodes:=$result.nodes.concat($reply.nodes)
    End if

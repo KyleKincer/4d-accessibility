@@ -123,18 +123,23 @@ STATE = """  If (File("/RESOURCES/summaries.txt").exists)
 """
 
 
-def prepare(server, vendor, plugin, components, configured):
+def prepare(server, vendor, plugin, components, configured, *, arrays=ARRAYS, startup=STARTUP, form=FORM, objects=None, extra=None, catalog=None, forms=None):
+    """The compiled fixture project. test_alp_sources.py passes its own arrays, methods and catalog."""
     if FIXTURE.exists():
         shutil.rmtree(FIXTURE)
     project = project_at(FIXTURE, "HiddenText")
+    if catalog:
+        (FIXTURE / "Project/Sources/catalog.4DCatalog").write_text(catalog)
     sources = FIXTURE / "Project/Sources"
     methods = sources / "Methods"
     for folder, items in (("Plugins", [plugin, vendor]), ("Components", components)):
         (FIXTURE / folder).mkdir()
         for item in items:
             shutil.copytree(item, FIXTURE / folder / item.name)
-    declarations = [f"ARRAY {kind}({name}; 0)" for name, kind in ARRAYS.items()] + ["C_OBJECT(PwFailed; $1)"]
-    form_method = FORM
+    declarations = [f"ARRAY {kind}({name}; 0)" for name, kind in arrays.items()] + ["C_OBJECT(PwFailed; $1)"]
+    form_method = form
+    for name, text in (extra or {}).items():
+        (methods / f"{name}.4dm").write_text(text)
     if configured:
         for method in (ROOT / "host/OptionalMethods").glob("*.4dm"):
             shutil.copy2(method, methods / method.name)
@@ -150,14 +155,17 @@ def prepare(server, vendor, plugin, components, configured):
     (methods / "PwError.4dm").write_text('File("/RESOURCES/error.json").setText(JSON Stringify(New object("error"; Error; "method"; Error method; "line"; Error line)))\n')
     (methods / "PwFailed.4dm").write_text('#DECLARE($failure : Object)\nFile("/RESOURCES/error.json").setText(JSON Stringify($failure))\n')
     (sources / "DatabaseMethods").mkdir()
-    (sources / "DatabaseMethods/onStartup.4dm").write_text(STARTUP)
+    (sources / "DatabaseMethods/onStartup.4dm").write_text(startup)
     (sources / "Forms/Hidden").mkdir(parents=True)
     (sources / "Forms/Hidden/form.4DForm").write_text(json.dumps({
         "windowTitle": TITLE, "width": 640, "height": 360, "method": "PwForm", "events": ["onLoad", "onTimer"],
-        "pages": [None, {"objects": {
+        "pages": [None, {"objects": objects or {
             "Note": {"type": "input", "dataSource": "Form.note", "left": 10, "top": 10, "width": 200, "height": 22},
             "Lines": {"type": "plugin", "pluginAreaKind": "%AreaListPro", "dataSource": "", "dataSourceTypeHint": "integer",
                       "left": 10, "top": 45, "width": 600, "height": 300, "events": ["onPluginArea"]}}}]}, indent=2) + "\n")
+    for name, definition in (forms or {}).items():
+        (sources / "Forms" / name).mkdir()
+        (sources / "Forms" / name / "form.4DForm").write_text(json.dumps(definition, indent=2) + "\n")
     info = plistlib.loads((server / "Contents/Info.plist").read_bytes())
     with tempfile.TemporaryDirectory(prefix="alp-password-", dir=BUILD) as temporary:
         driver = Path(temporary)
@@ -239,6 +247,17 @@ def tree(window):
     return facts
 
 
+def demo_title():
+    version = plistlib.loads((FIXTURE / "Plugins/ALP.bundle/Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    return version if version.startswith("AreaList") else "AreaList Pro " + version
+
+
+def launch(project, compiled, arch="arm64", data=("--dataless",)):
+    with (BUILD / "alp-password.log").open("w") as log:
+        return subprocess.Popen(["/usr/bin/arch", "-" + arch, "/Applications/4D/4D.app/Contents/MacOS/4D", "--project", str(project), *data,
+                                 "--opening-mode", "compiled" if compiled else "interpreted", "--webadmin-auto-start", "false"], stdout=log, stderr=log)
+
+
 def run(project, compiled, configured, report, old=False):
     resources = FIXTURE / "Resources"
     for name in ("state.json", "error.json", "command.json", "summaries.txt"):
@@ -272,10 +291,7 @@ def run(project, compiled, configured, report, old=False):
             ax.wait_for(lambda: (state().get("row"), state().get("column")) == (row, column), f"Cell {row}, {column} did not open", timeout=15)
         time.sleep(1.5)  # Several publication cycles.
 
-    vendor = plistlib.loads((FIXTURE / "Plugins/ALP.bundle/Contents/Info.plist").read_bytes())
-    with (BUILD / "alp-password.log").open("w") as log:
-        process = subprocess.Popen(["/usr/bin/arch", "-arm64", "/Applications/4D/4D.app/Contents/MacOS/4D", "--project", str(project), "--dataless",
-                                    "--opening-mode", "compiled" if compiled else "interpreted", "--webadmin-auto-start", "false"], stdout=log, stderr=log)
+    process = launch(project, compiled)
     listener = None
     try:
         app = ax.application(process.pid)
@@ -283,8 +299,7 @@ def run(project, compiled, configured, report, old=False):
         time.sleep(1)
         app.set_boolean("AXFrontmost", True)  # The vendor's demonstration notice needs it.
         time.sleep(1)
-        wait_for_start(process, project, state, BUILD, timeout=60, awake=False, area_list_demo=True, area_list_title=vendor["CFBundleShortVersionString"]
-                       if vendor["CFBundleShortVersionString"].startswith("AreaList") else "AreaList Pro " + vendor["CFBundleShortVersionString"])
+        wait_for_start(process, project, state, BUILD, timeout=60, awake=False, area_list_demo=True, area_list_title=demo_title())
         check(state()["compiled"] is compiled, "4D runs in the intended mode")
         window = next(w for w in app.read("AXWindows") if w.read("AXTitle") == TITLE)
 
