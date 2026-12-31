@@ -1,3 +1,58 @@
+# 0.45.0, scans into table cells are heard whole, AreaList Pro fixes, and passwords stay hidden
+
+> **DRAFT, #39 GOES HERE.** Not merged yet: AreaList Pro areas without a grid configuration. When it is, write its section, decide the title above, and check every line marked `(#39)` below. Remove this box and those marks before tagging.
+
+**Fast typing and barcode scans are no longer missed**
+
+- This is for tools that watch 4D through accessibility without VoiceOver, while the bridge is dormant. They were told of changes ten times a second, so a scanner could fill a cell and leave it between two checks. The tool then heard part of the value, or nothing. Now it hears the finished value first, then where the focus went.
+- The bridge looks at the focused field when Tab, Return, Enter or a click arrives, and briefly after. It keeps nothing about the key, and does this only while a tool watches. For up to about 0.2 seconds after a cell closes, its element still answers with what was entered, as long as 4D shows that text there.
+- In a list subform, the field open for typing in a row is now the focused element, named by the title above its column. Before, only the list had the focus. This works on 4D 20.8 only.
+- A list of blank rows now names its open cell and its column titles.
+- There is nothing to configure.
+- Scans heard whole, 5 ms between keys, 4D 20.8, compiled, on one Mac:
+
+  | | Apple silicon, before | Apple silicon, 0.45.0 | Rosetta, before | Rosetta, 0.45.0 |
+  | --- | --- | --- | --- | --- |
+  | List cells, ended by Return | 0 of 48 | 48 of 48 | 0 of 48 | 48 of 48 |
+  | List cells, ended by Tab | 0 of 96 | 96 of 96 | 0 of 96 | 93 of 96 |
+  | Ordinary fields | 3 of 20 | 20 of 20 | 0 of 20 | 20 of 20 |
+
+  No value was given for the wrong cell. The lists were collection, array and selection list boxes and a list subform. "Before" is this version without the change. [Fast entry acceptance](test_fast_entry_fixture.py).
+- The three misses under Rosetta were in one run of eight scans sent with no pause between them. The text arrived, but was not marked as complete (`AXBValueComplete`). A tool that needs the whole value should check that attribute. Scans half a second apart were all heard whole.
+
+**A list column with the `%password` font no longer gives its text while the bridge is dormant**
+
+- An object or list column whose form definition has the `%password` font is now a secure text field with no value. 4D itself hides the text of a list column only when code sets that font, so what a tool gets here is less than what the screen shows. To let tools read such a column, use another font in the form.
+
+**A form with an AreaList of database fields no longer opens a Runtime Error window**
+
+- With 0.42.1 to 0.44.1, 4D opened this window when VoiceOver, or another accessibility client, read a form that has an AreaList showing database fields:
+
+  > Error when executing the method "AXB_ALPGrid" at line number 244
+  > An array was expected or the type of the array was not appropriate.
+
+  It happens on forms with no bridge code, and an `ON ERR CALL` handler does not catch it. While the window is open the form's timer stops.
+- If you see it before you upgrade, press **Abort**. The window closes and the form runs on, but its fields may be missing for accessibility clients until it is opened again. **Continue** brings the error back.
+- `(#39)` An AreaList that shows database fields, an entity selection or a collection is now one table with its name and no rows. Entity selections and collections raised no error before, but were missing.
+- [AreaList source acceptance](test_alp_sources.py).
+
+**Text that AreaList Pro hides as a password is no longer published**
+
+- With 0.42.1 to 0.44.1, opening a cell for typing published its real text to accessibility clients when the password format `•` was set on the column, or as the area's default for the column's type. That covers the value, the selected text, the character count and the value-change notifications. Closed cells gave the length of the text. This happened while the bridge was active, on forms with and without a grid configuration. Light answers never held the text.
+- Those cells are now empty, open or closed, and a cell in an editable column is a secure text field. Row summaries leave the text out.
+- A cell whose format cannot be read is withheld. So is a cell whose own format replaces its column's password format, though AreaList shows that one.
+- A grid whose row keys come from a password column is now disabled, and its label says why: each row's identifier holds its key. Use another column for the keys.
+- [Password acceptance](test_alp_password.py).
+
+**Limits**
+
+- `(#39)` While the bridge is dormant, an AreaList Pro area is still named as a whole. Its cells, and scans into them, are not reported.
+- Other text changes are still checked ten times a second. A value that code puts in a field and replaces sooner than that can be missed.
+- After a watching tool quits, the timed check, and now the key check with it, runs until the focus and a value next change.
+- Fast entry was tested on 4D 20.8 only, and not with VoiceOver.
+
+Upgrade the plugin, component and host helpers together. Quit and reopen 4D: a running 4D keeps the old plugin.
+
 # 0.44.1, a press on a list cell no longer depends on timing, and one session for each form
 
 **A press on a cell in an editable column always opens its editor**
