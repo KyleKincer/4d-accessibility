@@ -361,7 +361,7 @@ static NSString *Trimmed(NSString *text) { return [text stringByTrimmingCharacte
         // text is still the whole of it, as long as 4D draws the same. Anything else, such as a
         // handler's correction or another record, is a new value of which only the drawn part is known.
         // A closed cell, and a field typed in faster than 4D drew it, now show all of what was typed.
-        NSString *shown = self.part ? facts[@"value"] ?: facts[@"taken"] : facts[@"drawn"], *typed = Trimmed(self.editorText);
+        NSString *shown = self.part ? facts[@"value"] ?: facts[@"taken"] : facts[@"drawn"], *typed = self.editorText;
         BOOL whole = [shown isKindOfClass:NSString.class] && typed.length && [typed isEqual:shown];
         BOOL same = (whole || (self.editorDrawn && [self.editorDrawn isEqual:facts[@"drawn"]])) && NSProcessInfo.processInfo.systemUptime - self.editorAt < 2;
         if (same) { kept[@"value"] = self.editorText; kept[@"complete"] = kept[@"field"] = @YES; }
@@ -742,7 +742,8 @@ static NSDictionary *OpenCell(const AXBPlace &place, CALayer *layer, NSDictionar
     NSMutableDictionary *cell = [CellAt(layer, info, middle, table, AXBRecordScrollTop(place.window, path), AXBRecordHeaderHeight(place.window, path), AXBRecordColumns(place.window, path), AXBRecordScrollLeft(place.window, path), AXBRecordOpenColumn(place.window, path), row, area) mutableCopy];
     if (![cell[@"role"] isEqual:NSAccessibilityCellRole]) return nil;
     [cell removeObjectForKey:@"value"];
-    cell[@"opened"] = @{@"row": @(row), @"column": AXBRecordOpenColumn(place.window, path) ?: @"", @"scroll": @[AXBRecordScrollTop(place.window, path) ?: @-1, AXBRecordScrollLeft(place.window, path) ?: @-1]};
+    cell[@"opened"] = @{@"row": @(row), @"column": AXBRecordOpenColumn(place.window, path) ?: @"", @"scroll": @[AXBRecordScrollTop(place.window, path) ?: @-1, AXBRecordScrollLeft(place.window, path) ?: @-1],
+                         @"texts": AXBDrawnTextWithThemedForLayer(layer) ?: @[]};
     NSString *drawn = AXBDrawnBlank(editor) ? @"" : Drawn(editor), *key = [cell[@"identifier"] lastPathComponent];
     BOOL secure = DrawsMarks(drawn);
     for (NSDictionary *column in info[@"columns"])
@@ -815,7 +816,7 @@ static NSDictionary *OpenListCell(const AXBPlace &place, CALayer *layer, NSDicti
     NSValue *held = [NSValue valueWithRect:NSRectFromCGRect([layer convertRect:field.bounds fromLayer:field])];
     NSMutableDictionary *cell = [@{@"identifier": identifier, @"role": NSAccessibilityCellRole, @"area": [NSValue valueWithRect:area],
                                    @"at": [NSValue valueWithPoint:NSMakePoint(NSMidX(area), NSMidY(area))], @"index": @(row - 1),
-                                   @"opened": @{@"row": @(row), @"scroll": @[@(first)], @"body": body.name, @"field": held,
+                                   @"opened": @{@"row": @(row), @"scroll": @[@(first)], @"body": body.name, @"field": held, @"texts": AXBDrawnTextWithThemedForLayer(body) ?: @[],
                                                    @"pitch": @([form[@"body"] doubleValue] - [form[@"header"] doubleValue])}} mutableCopy];
     NSString *title = AXBGenericFormsPlain(item[@"label"]) ?: RowTitle(form, item);
     if (title) cell[@"label"] = title;
@@ -937,7 +938,7 @@ static NSDictionary *HitIn(const AXBPlace &place, CALayer *context, NSDictionary
         if (!NSPointInRect(NSPointFromCGPoint(local), ObjectRect(layer, info))) continue;
         NSArray *own = [path arrayByAddingObject:layer.name];
         if ([info[@"type"] isEqual:@"subform"]) {
-            CALayer *inner = AXBInternalSubformContext(layer);
+            CALayer *inner = info[@"listForm"] ? nil : AXBInternalSubformContext(layer);
             if (inner && depth < 8) {
                 NSArray *deeper = nil;
                 NSDictionary *hit = HitIn(place, inner, MatchSubform(inner, info)[@"objects"], AXBIdentifierAppend(base, @[layer.name]), own,
@@ -1086,6 +1087,8 @@ static NSDictionary *DescribeClosed(NSInteger windowNumber, NSArray<NSString *> 
     NSArray<NSString *> *texts = AXBDrawnTextWithThemedForLayer(body);
     NSArray<NSValue *> *origins = AXBDrawnTextOriginsWithThemedForLayer(body);
     if (texts.count != origins.count) return nil;
+    // What was drawn before the list scrolled can show the same text there, in another row.
+    if (moved && [texts isEqual:opened[@"texts"]]) return nil;
     NSMutableArray<NSString *> *drawn = [NSMutableArray new];
     for (NSUInteger i = 0; i < texts.count; i++) {
         NSPoint at = origins[i].pointValue;
