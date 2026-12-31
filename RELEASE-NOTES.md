@@ -40,11 +40,12 @@
   | 0.44.0 and 0.43.1, an earlier set | 6 of 20 (15% to 52%) and 2 of 20 (3% to 30%) | p = 0.24 |
 
   None of these shows a difference, but they are too few runs to rule out a moderate one. The first row used another client and another Mac, so its rates do not compare with the others. That client never read the bridge's own elements. 0.44.1 was not part of these comparisons.
-- Under Rosetta, one client reading a whole window with a very large list (about 11,000 elements) took 27 to 43 seconds in 26 runs, over the 20 seconds the large list test allows. 0.43.1 took 29 seconds in one run on the same Mac. On Apple silicon 0.44.1 took about 15.
+- Under Rosetta, one client reading a whole window with a very large list (about 11,000 elements) took 25 to 43 seconds in 22 runs, over the 20 seconds the large list test allows. 0.43.1 took 29 seconds in one run, on the Mac used for 19 of those. On Apple silicon 0.44.1 took about 15.
+- Long pauses while scrolling: on one Mac (active drop-in form, compiled, Apple silicon, five 30-second runs of each version), 0.44.1 had a median of 3 pauses over 100 ms per run, against a limit of 2. 0.43.1 had a median of 2. The totals were 15 and 10, a difference that could be chance. In ten recorded runs of each version on a second, faster Mac, 0.44.1 had 6 such pauses and 0.43.1 had 9. Thirteen of those 15 came from the bridge's regular refresh of the form, which both versions do. A slowdown that shows only on slower Macs hasn't been ruled out. Scroll CPU on the first Mac was also over the 36% limit with both versions: median 36.5% for 0.44.1 and 37.0% for 0.43.1.
 - With VoiceOver, opening the editor of a cell that has just loaded can take more than one press, and the captions did not always say that it had opened. 0.43.1 does the same.
 - The error for a refused press was tested on macOS 26.6.2 only.
 
-The performance limits were met on one virtual Mac, in one attempt, with 0.43.1 timed there first. On another Mac 0.43.1 itself was over two of them, so 0.44.1 was not timed there. Compare releases on the same machine.
+Before the merge, 0.44.1's code (commit `3a0f973`) met every performance limit on one virtual Mac, in one attempt, with 0.43.1 timed there first. On another Mac 0.43.1 itself was over two of the limits, so that code was not timed there. The release files were timed after the merge, on a different Mac from the one that met the limits, and were over two of them: see the long pauses and scroll CPU under **Limits**. Compare releases on the same machine.
 
 Upgrade the plugin, component and host helpers together. Quit and reopen 4D: a running 4D keeps the old plugin.
 
