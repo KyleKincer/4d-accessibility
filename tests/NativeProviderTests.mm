@@ -1764,6 +1764,12 @@ static void ProtectedCellTest(void) {
               ![text accessibilitySelectedText].length && NSEqualRanges([text accessibilitySelectedTextRange], NSMakeRange(0, 0)), "a protected cell gives no text, length or selection");
         Check(!AXBAttributeIsSettable(text, NSAccessibilityValueAttribute) && !AXBAttributeIsSettable(text, NSAccessibilitySelectedTextRangeAttribute), "a protected cell offers no editing");
     }
+    Check([cell isAccessibilityFocused], "an open protected cell still has the focus");
+    // The cell can stop being a password's before its page is read again: the last page still counts.
+    publish(@{@"row": @"one", @"column": @"code", @"value": @"marzipan", @"selection": @[@0, @3]}, hidden);
+    Check([[text accessibilityValue] isEqual:@""] && ![text accessibilitySelectedText].length, "a cell last read as protected withholds its editor's text");
+    publish(@{@"row": @"one", @"column": @"code", @"value": @"Plain", @"selection": @[@0, @3]}, @{@"column": @"code", @"value": @"Plain", @"enabled": @YES, @"editable": @YES});
+    Check([[text accessibilityValue] isEqual:@"Plain"] && [[text accessibilitySelectedText] isEqual:@"Pla"] && ![text accessibilitySubrole], "an ordinary cell keeps its text and selection");
     grid[@"generation"] = @"readonly"; grid[@"columns"] = @[@{@"id": @"code", @"label": @"Code", @"enabled": @YES, @"editable": @NO}];
     snapshot[@"revision"] = @(++revision); [grid removeObjectForKey:@"focused"];
     void (^publishReadOnly)(NSDictionary *) = ^(NSDictionary *focused) {
@@ -1782,12 +1788,6 @@ static void ProtectedCellTest(void) {
     text = [[table accessibilityCellForColumn:0 row:0] accessibilityChildren][0];
     Check([[text accessibilityRole] isEqual:NSAccessibilityTextFieldRole] && [[text accessibilitySubrole] isEqual:NSAccessibilitySecureTextFieldSubrole] && [[text accessibilityValue] isEqual:@""] &&
           !AXBAttributeIsSettable(text, NSAccessibilityValueAttribute), "a protected cell opened in a read-only column is a secure field, still not editable by a client");
-    Check([cell isAccessibilityFocused], "an open protected cell still has the focus");
-    // The cell can stop being a password's before its page is read again: the last page still counts.
-    publish(@{@"row": @"one", @"column": @"code", @"value": @"marzipan", @"selection": @[@0, @3]}, hidden);
-    Check([[text accessibilityValue] isEqual:@""] && ![text accessibilitySelectedText].length, "a cell last read as protected withholds its editor's text");
-    publish(@{@"row": @"one", @"column": @"code", @"value": @"Plain", @"selection": @[@0, @3]}, @{@"column": @"code", @"value": @"Plain", @"enabled": @YES, @"editable": @YES});
-    Check([[text accessibilityValue] isEqual:@"Plain"] && [[text accessibilitySelectedText] isEqual:@"Pla"] && ![text accessibilitySubrole], "an ordinary cell keeps its text and selection");
     [window close]; Pump();
 }
 static void GridControlsTest(void) {

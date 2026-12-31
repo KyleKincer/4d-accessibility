@@ -375,7 +375,7 @@ def cells(window, rows):
 
 def wanted(item):
     number, name, _, _, calculated = item["values"]
-    record = int(number)
+    record = int(number.replace(",", ""))  # AreaList separates the thousands.
     return [number, name, f"box {int(record % 2 == 0)}", "", calculated]
 
 
