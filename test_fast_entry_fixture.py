@@ -32,7 +32,7 @@ APPLICATION = "/Applications/4D/4D.app/Contents/MacOS/4D"
 PLUGIN = BUILD / "AccessibilityBridge.bundle"
 TITLE = "AXB fast entry"
 RETURN, TAB = 36, 48
-ROWS, COLUMNS = 6, 4
+ROWS, SHOWN, COLUMNS = 40, 6, 4
 LISTS = {"Lines": (20, 20), "Arrays": (520, 20), "Records": (20, 210), "Items": (520, 210)}
 WIDTH, PITCH, HEADER = 110, 20, 22
 
@@ -111,7 +111,7 @@ CANCEL
 ''')
 
     def listbox(name, at, kind, source, columns):
-        definition = {"type": "listbox", "listboxType": kind, "left": at[0], "top": at[1], "width": WIDTH * COLUMNS + 20, "height": HEADER + PITCH * ROWS + 6,
+        definition = {"type": "listbox", "listboxType": kind, "left": at[0], "top": at[1], "width": WIDTH * COLUMNS + 20, "height": HEADER + PITCH * SHOWN + 6,
                       "rowHeight": f"{PITCH}px", "headerHeight": f"{HEADER}px", "scrollbarVertical": "hidden", "scrollbarHorizontal": "hidden",
                       "columns": [{"name": f"{name}{c}", "header": {"name": f"{name}Header{c}", "text": f"Entry {c}"}, "footer": {"name": f"{name}Footer{c}"},
                                    "width": WIDTH, "dataSource": columns(c), "dataSourceTypeHint": "text", "enterable": True} for c in range(1, COLUMNS + 1)]}
@@ -122,8 +122,8 @@ CANCEL
         "Lines": listbox("Lines", LISTS["Lines"], "collection", {"dataSource": "Form.lines"}, lambda c: f"This.c{c}"),
         "Arrays": listbox("Arrays", LISTS["Arrays"], "array", {}, lambda c: f"entry{c}"),
         "Records": listbox("Records", LISTS["Records"], "currentSelection", {"table": 1}, lambda c: f"[Record]c{c}"),
-        "Items": {"type": "subform", "left": LISTS["Items"][0], "top": LISTS["Items"][1], "width": WIDTH * COLUMNS + 20, "height": PITCH * ROWS + 6,
-                  "table": 2, "listForm": "Rows", "selectionMode": "multiple", "enterableInList": True, "borderStyle": "solid"},
+        "Items": {"type": "subform", "left": LISTS["Items"][0], "top": LISTS["Items"][1], "width": WIDTH * COLUMNS + 20, "height": HEADER + PITCH * SHOWN + 6,
+                  "table": 2, "listForm": "Rows", "selectionMode": "multiple", "enterableInList": True, "borderStyle": "solid", "scrollbarVertical": "visible"},
         "Done": {"type": "button", "text": "Done", "left": 20, "top": 510, "width": 100, "height": 24, "method": "EntryDone", "events": ["onClick"]}}
     for i in range(20):
         left, top = field_at(i)
@@ -135,10 +135,15 @@ CANCEL
                                                  "pages": [None, {"objects": objects}]}, indent=2) + "\n")
     rows = sources / "TableForms/2/Rows"
     rows.mkdir(parents=True)
-    (rows / "form.4DForm").write_text(json.dumps({"destination": "listScreen", "width": WIDTH * COLUMNS, "height": PITCH,
-        "markerHeader": 0, "markerBody": PITCH, "markerBreak": PITCH, "markerFooter": PITCH, "pages": [None, {"objects": {
-            f"Item{c}": {"type": "input", "left": (c - 1) * WIDTH, "top": 0, "width": WIDTH - 4, "height": PITCH, "dataSource": f"[Item]c{c}",
-                         "dataSourceTypeHint": "text", "borderStyle": "none"} for c in range(1, COLUMNS + 1)}}]}, indent=2) + "\n")
+    body = {}
+    for c in range(1, COLUMNS + 1):
+        left = (c - 1) * WIDTH
+        body[f"Title{c}"] = {"type": "text", "text": f"Entry {c}", "left": left, "top": 2, "width": WIDTH - 4, "height": 16}
+        body[f"Item{c}"] = {"type": "input", "left": left, "top": HEADER, "width": WIDTH - 4, "height": PITCH, "dataSource": f"[Item]c{c}",
+                            "dataSourceTypeHint": "text", "borderStyle": "none"}
+    end = HEADER + PITCH
+    (rows / "form.4DForm").write_text(json.dumps({"destination": "listScreen", "width": WIDTH * COLUMNS, "height": end, "markerHeader": HEADER, "markerBody": end,
+                                                 "markerBreak": end, "markerFooter": end, "pages": [None, {"objects": body}]}, indent=2) + "\n")
     if compiled:
         info = plistlib.loads((server / "Contents/Info.plist").read_bytes())
         with tempfile.TemporaryDirectory(prefix="fast-entry-compile-", dir=BUILD) as temporary:
@@ -171,30 +176,39 @@ class Entries:
 
     def open(self, place, row, column):
         left, top = LISTS[place]
-        self.click(left + (column - 1) * WIDTH + 55, top + (0 if place == "Items" else HEADER) + (row - 1) * PITCH + 10, 2)
+        self.click(left + (column - 1) * WIDTH + 55, top + HEADER + (row - 1) * PITCH + 10, 2)
 
-    def scan(self, group, place, key, rest):
-        self.serial += 1
-        text = f"ZZ{len(self.made):02d}{self.serial}847205"
-        took = float(subprocess.check_output([self.client, "type", str(self.gap), str(key), text], text=True))
-        self.made.append({"group": group, "place": place, "text": text, "end": "Return" if key == RETURN else "Tab", "ms": took})
+    def wheel(self, place, lines):
+        left, top = LISTS[place]
+        for _ in range(abs(lines)):
+            subprocess.run([self.client, "wheel", str(self.origin[0] + left + 200), str(self.origin[1] + top + 80), str(-3 if lines < 0 else 3)], check=True)
+            time.sleep(0.2)
+        time.sleep(1)
+
+    def scan(self, group, key, rest, count=1):
+        """Enter one text, or several without a pause between them."""
+        typed, arguments = [], []
+        for _ in range(count):
+            self.serial += 1
+            typed.append(f"ZZ{len(self.made) + len(typed):03d}{self.serial}84720")
+            arguments += [str(key), typed[-1]]
+        took, sent, passed = map(float, subprocess.check_output([self.client, "type", str(self.gap), *arguments], text=True).split())
+        for text in typed:
+            self.made.append({"group": group, "text": text, "end": "Return" if key == RETURN else "Tab", "ms": took / count, "lost": int(sent - passed)})
         time.sleep(rest)
 
 
-def held(stored, place):
-    return stored[f"f{place[1]}"] if place[0] == "Field" else stored[place[0]][place[1] - 1][f"c{place[2]}"]
-
-
-def named(identifier):
-    """The place an identifier names: an ordinary field, or a list's row and column."""
+def named(line):
+    """The place an element names: an ordinary field, or a list's row and column."""
+    identifier = line.get("id", "")
     parts = identifier.split("/")
     if len(parts) > 2 and parts[2].startswith("Field"):
         return ("Field", int(parts[2][5:]))
-    # The list is not scrolled, so a place on screen is the row's own.
-    kind = next((kind for kind in ("cell", "visible") if kind in parts), None)
-    if kind:
-        at = parts.index(kind)
+    if "cell" in parts:
+        at = parts.index("cell")
         return (parts[2], int(parts[at + 1]), int(parts[at + 2][-1]))
+    if "visible" in parts and line.get("row"):
+        return (parts[2], int(line["row"]), int(parts[-1][-1]))
     return identifier
 
 
@@ -208,16 +222,19 @@ def score(entries, stored, heard):
     where.update({stored[f"f{i}"]: ("Field", i) for i in range(20) if stored[f"f{i}"]})
     for line in heard:
         value = line.get("value")
-        if line.get("complete") and value in where and named(line["id"]) != where[value]:
+        if line.get("complete") and value in where and named(line) != where[value]:
             wrong.append(line)
     for entry in entries:
         total = totals[entry["group"], entry["end"]]
         total["entries"] += 1
         place = where.get(entry["text"])
+        if entry["lost"]:
+            total["keys lost before 4D"] += 1  # by macOS or the test's own client
+            continue
         if not place:
             total["not stored as typed"] += 1
             continue
-        lines = [line for line in heard if named(line.get("id", "")) == place]
+        lines = [line for line in heard if named(line) == place]
         whole = [line for line in lines if line.get("value") == entry["text"] and line.get("complete")]
         left = [line for line in lines if line["what"] == "left"]
         if not whole:
@@ -237,7 +254,7 @@ def main():
     parser.add_argument("--intel", action="store_true")
     parser.add_argument("--interpreted", action="store_true")
     parser.add_argument("--gap", type=int, default=5, help="milliseconds between keys")
-    parser.add_argument("--rest", type=float, default=1.5, help="seconds after each entry; 0 enters one after another")
+    parser.add_argument("--rest", type=float, default=0.5, help="seconds after each entry")
     parser.add_argument("--only", action="append", choices=[*LISTS, "Field"])
     parser.add_argument("--out", type=Path, default=BUILD / "fast-entry-report.json")
     parser.add_argument("--plugin", type=Path, help="another build of the plugin to test")
@@ -278,23 +295,27 @@ def main():
         for place in args.only or [*LISTS, "Field"]:
             if place == "Field":
                 for i in range(20):
-                    if args.rest or not i:
-                        left, top = field_at(i)
-                        entries.click(left + 100, top + 9)
-                    entries.scan("Field", ("Field", i), TAB if i % 2 else RETURN, args.rest)
-                    if not i % 2 and not args.rest:
-                        entries.click(*(lambda at: (at[0] + 100, at[1] + 9))(field_at(min(i + 1, 19))))
+                    left, top = field_at(i)
+                    entries.click(left + 100, top + 9)
+                    entries.scan("Field", TAB if i % 2 else RETURN, args.rest)
                 time.sleep(1.5)
                 continue
             # Across the columns with Tab, then down the rows with Return.
             for row in range(1, 4):
                 entries.open(place, row, 1)
                 for column in range(1, COLUMNS + 1):
-                    entries.scan(place + " across", None, TAB, args.rest)
+                    entries.scan(place + " across", TAB, args.rest)
             for column in range(1, COLUMNS + 1):
                 for row in range(4, 7):
                     entries.open(place, row, column)
-                    entries.scan(place + " down", None, RETURN, max(args.rest, 0.3))
+                    entries.scan(place + " down", RETURN, max(args.rest, 0.3))
+            # In rows further down, and one entry right after another.
+            entries.wheel(place, -5)
+            entries.open(place, 2, 1)
+            for column in range(1, COLUMNS + 1):
+                entries.scan(place + " scrolled", TAB, args.rest)
+            entries.open(place, 4, 1)
+            entries.scan(place + " at once", TAB, 1, 2 * COLUMNS)
             time.sleep(1)
         entries.click(70, 522)
         ax.wait_for(lambda: (resources / "stored.json").exists(), "4D did not say what it stored", timeout=10)
@@ -307,7 +328,7 @@ def main():
         for (group, end), total in sorted(totals.items()):
             print(f"{group:16} {end:7} {dict(total)}")
         print("values given for another cell:", len(wrong), wrong[:3])
-        failed = wrong or any(total["whole"] != total["entries"] for total in totals.values())
+        failed = wrong or any(total["whole"] + total["keys lost before 4D"] != total["entries"] or not total["whole"] for total in totals.values())
         print("FAIL" if failed else "PASS")
         sys.exit(1 if failed else 0)
     finally:

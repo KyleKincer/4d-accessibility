@@ -115,7 +115,8 @@ static NSDictionary *FormNamed(NSString *key) {
     NSDictionary *options = [definition[@"axb"] isKindOfClass:NSDictionary.class] ? definition[@"axb"] : nil;
     NSString *stored = [options[@"automationKey"] isKindOfClass:NSString.class] && [options[@"automationKey"] length] ? options[@"automationKey"] : nil;
     form = @{@"name": stored ?: key.lastPathComponent, @"objects": AXBGenericFormsObjects(definition),
-             @"header": [definition[@"markerHeader"] isKindOfClass:NSNumber.class] ? definition[@"markerHeader"] : @0};
+             @"header": [definition[@"markerHeader"] isKindOfClass:NSNumber.class] ? definition[@"markerHeader"] : @0,
+             @"body": [definition[@"markerBody"] isKindOfClass:NSNumber.class] ? definition[@"markerBody"] : @0};
     [Definitions setObject:form forKey:key];
     return form;
 }
@@ -363,8 +364,7 @@ static NSString *Trimmed(NSString *text) { return [text stringByTrimmingCharacte
         NSString *shown = self.part ? facts[@"value"] ?: facts[@"taken"] : facts[@"drawn"], *typed = Trimmed(self.editorText);
         BOOL whole = [shown isKindOfClass:NSString.class] && typed.length && [typed isEqual:shown];
         BOOL same = (whole || (self.editorDrawn && [self.editorDrawn isEqual:facts[@"drawn"]])) && NSProcessInfo.processInfo.systemUptime - self.editorAt < 2;
-        // Only an open cell says that its value is whole.
-        if (same) { kept[@"value"] = self.editorText; if (!self.opened) kept[@"complete"] = @YES; }
+        if (same) { kept[@"value"] = self.editorText; kept[@"complete"] = kept[@"field"] = @YES; }
         // 4D can still be about to draw a cell that has just closed.
         else if (!self.opened) self.editorText = self.editorDrawn = nil;
     }
@@ -815,7 +815,8 @@ static NSDictionary *OpenListCell(const AXBPlace &place, CALayer *layer, NSDicti
     NSValue *held = [NSValue valueWithRect:NSRectFromCGRect([layer convertRect:field.bounds fromLayer:field])];
     NSMutableDictionary *cell = [@{@"identifier": identifier, @"role": NSAccessibilityCellRole, @"area": [NSValue valueWithRect:area],
                                    @"at": [NSValue valueWithPoint:NSMakePoint(NSMidX(area), NSMidY(area))], @"index": @(row - 1),
-                                   @"opened": @{@"row": @(row), @"scroll": @[@(first)], @"body": body.name, @"field": held}} mutableCopy];
+                                   @"opened": @{@"row": @(row), @"scroll": @[@(first)], @"body": body.name, @"field": held,
+                                                   @"pitch": @([form[@"body"] doubleValue] - [form[@"header"] doubleValue])}} mutableCopy];
     NSString *title = AXBGenericFormsPlain(item[@"label"]) ?: RowTitle(form, item);
     if (title) cell[@"label"] = title;
     if (NamesPassword(item, focused.lastObject) || NamesPassword(@{}, title) || DrawsMarks(drawn)) { cell[@"secure"] = @YES; return cell; }
@@ -1046,7 +1047,8 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 }
 
 // A cell that was open for typing, now closed: the text 4D drew in its place, which is still the
-// place of the same row while the list is scrolled as it was.
+// place of the same row while the list is scrolled as it was. Opening the next cell can scroll the
+// list. The row then moved just as far, but 4D may not have drawn it there yet.
 static NSDictionary *DescribeClosed(NSInteger windowNumber, NSArray<NSString *> *path, NSDictionary *cell) {
     AXBPlace place;
     NSDictionary *opened = cell[@"opened"];
@@ -1069,8 +1071,17 @@ static NSDictionary *DescribeClosed(NSInteger windowNumber, NSArray<NSString *> 
         field = AXBInternalFormChild(body, [opened[@"body"] substringFromIndex:5]);
         if (field && (field.hidden || !NSEqualRects(NSRectFromCGRect([layer convertRect:field.bounds fromLayer:field]), [opened[@"field"] rectValue]))) field = nil;
     } else scroll = @[AXBRecordScrollTop(place.window, path) ?: @-1, AXBRecordScrollLeft(place.window, path) ?: @-1];
-    if (!body || (!opened[@"body"] && AXBDrawnBlank(body)) || ![scroll isEqual:opened[@"scroll"]] || [scroll containsObject:@-1]) return nil;
-    NSRect area = NSRectFromCGRect([body convertRect:NSRectToCGRect([cell[@"area"] rectValue]) fromLayer:layer]);
+    NSArray<NSNumber *> *before = opened[@"scroll"];
+    if (!body || (!opened[@"body"] && AXBDrawnBlank(body)) || scroll.count != before.count || [scroll containsObject:@-1] || [before containsObject:@-1]) return nil;
+    NSRect spot = [cell[@"area"] rectValue];
+    BOOL moved = ![scroll isEqual:before];
+    if (moved) {
+        CGFloat down = [scroll[0] doubleValue] - before[0].doubleValue, across = before.count > 1 ? [scroll[1] doubleValue] - before[1].doubleValue : 0;
+        if (opened[@"body"]) { down *= [opened[@"pitch"] doubleValue]; field = nil; }
+        spot = NSOffsetRect(spot, -across, down);
+        if ((!down && !across) || !NSContainsRect(NSRectFromCGRect(layer.bounds), spot)) return nil;
+    }
+    NSRect area = NSRectFromCGRect([body convertRect:NSRectToCGRect(spot) fromLayer:layer]);
     CGFloat height = NSHeight(body.bounds);
     NSArray<NSString *> *texts = AXBDrawnTextWithThemedForLayer(body);
     NSArray<NSValue *> *origins = AXBDrawnTextOriginsWithThemedForLayer(body);
@@ -1082,11 +1093,12 @@ static NSDictionary *DescribeClosed(NSInteger windowNumber, NSArray<NSString *> 
     }
     NSMutableDictionary *facts = [cell mutableCopy];
     [facts removeObjectsForKeys:@[@"value", @"complete", @"drawn", @"field", @"undrawn"]];
+    if (moved) facts[@"frame"] = [NSValue valueWithRect:ScreenFrame(place.window, place.view, layer, spot)];
     NSString *text = field ? AXBDrawnBlank(field) ? @"" : Drawn(field) : [drawn componentsJoinedByString:@" "];
     if (DrawsMarks(text)) facts[@"secure"] = @YES;
     // 4D draws a list box whole. Of a list subform's column it draws only the rows that changed, so a
-    // text there counts only as proof that 4D took what was typed.
-    else if (!opened[@"body"] || field) facts[@"value"] = text;
+    // text there, as in a list that scrolled, counts only as proof that 4D took what was typed.
+    else if (!moved && (!opened[@"body"] || field)) facts[@"value"] = text;
     else if (text.length) facts[@"taken"] = text;
     return IndexCurrent() ? facts : nil;
 }

@@ -1,10 +1,15 @@
 // A small accessibility client for test_fast_entry_fixture.py.
 //   watch PID            observes focus and value changes, and prints what it reads on each as JSON lines
-//   type GAP KEY TEXT    types TEXT with GAP ms between the keys, then the key with code KEY
+//   wheel X Y LINES      turns the mouse wheel there
+//   type GAP KEY TEXT [KEY TEXT ...]
+//                        types each TEXT with GAP ms between the keys, then the key with code KEY.
+//                        Prints how long that took, how many keys were sent, and how many of them
+//                        macOS passed on, so that a test can tell keys lost on the way from others
 #import <ApplicationServices/ApplicationServices.h>
 #import <Cocoa/Cocoa.h>
 #include <unistd.h>
 
+static const int64_t Mark = 0x46454354; // Marks the keys sent from here.
 static AXUIElementRef Before; // The element that had the focus last.
 
 static id Read(AXUIElementRef element, NSString *name) {
@@ -19,6 +24,10 @@ static void Say(NSString *what, AXUIElementRef element, double at) {
     line[@"id"] = Read(element, @"AXIdentifier") ?: @"";
     if ([value isKindOfClass:NSString.class] || [value isKindOfClass:NSNumber.class]) line[@"value"] = value;
     if (complete) line[@"complete"] = complete;
+    // A row whose identifier has only its place on screen says which one it is.
+    CFTypeRef range = (__bridge CFTypeRef)Read(element, @"AXRowIndexRange");
+    CFRange row = {-1, 0};
+    if (range && CFGetTypeID(range) == AXValueGetTypeID() && AXValueGetValue((AXValueRef)range, kAXValueTypeCFRange, &row)) line[@"row"] = @(row.location + 1);
     if (Read(element, @"AXSubrole")) line[@"subrole"] = Read(element, @"AXSubrole");
     line[@"read"] = @(Now());
     NSData *data = [NSJSONSerialization dataWithJSONObject:line options:0 error:nil];
@@ -38,21 +47,55 @@ static void Key(CGKeyCode code, UniChar character, useconds_t hold) {
         CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
         if (character) CGEventKeyboardSetUnicodeString(event, 1, &character);
         CGEventSetFlags(event, 0);
+        CGEventSetIntegerValueField(event, kCGEventSourceUserData, Mark);
         CGEventPost(kCGHIDEventTap, event);
         CFRelease(event);
         if (down) usleep(hold);
     }
 }
 
+// Counts this process's own keys as macOS hands them to the application in front.
+static _Atomic int Passed;
+static CGEventRef Pass(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *context) {
+    (void)proxy; (void)context;
+    if (type == kCGEventKeyDown && CGEventGetIntegerValueField(event, kCGEventSourceUserData) == Mark) Passed++;
+    return event;
+}
+static void Count(void) {
+    CFMachPortRef tap = CGEventTapCreate(kCGAnnotatedSessionEventTap, kCGTailAppendEventTap, kCGEventTapOptionListenOnly, CGEventMaskBit(kCGEventKeyDown), Pass, NULL);
+    if (!tap) return;
+    [NSThread detachNewThreadWithBlock:^{
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(NULL, tap, 0), kCFRunLoopDefaultMode);
+        CFRunLoopRun();
+    }];
+    usleep(50000);
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc == 5 && !strcmp(argv[1], "type")) {
+        if (argc >= 5 && argc % 2 && !strcmp(argv[1], "type")) {
             useconds_t gap = (useconds_t)atoi(argv[2]) * 1000, hold = MIN(gap / 3, 15000u);
+            Count();
             double from = Now();
-            NSString *text = @(argv[4]);
-            for (NSUInteger i = 0; i < text.length; i++) { Key(0, [text characterAtIndex:i], hold); usleep(gap - hold); }
-            Key((CGKeyCode)atoi(argv[3]), 0, hold);
-            printf("%.0f\n", Now() - from);
+            int sent = 0;
+            for (int at = 3; at < argc; at += 2) {
+                NSString *text = @(argv[at + 1]);
+                for (NSUInteger i = 0; i < text.length; i++) { Key(0, [text characterAtIndex:i], hold); usleep(gap - hold); }
+                Key((CGKeyCode)atoi(argv[at]), 0, hold); usleep(gap - hold);
+                sent += (int)text.length + 1;
+            }
+            double took = Now() - from;
+            // Events of a process that has ended can be lost.
+            for (int i = 0; i < 100 && Passed < sent; i++) usleep(10000);
+            printf("%.0f %d %d\n", took, sent, Passed);
+            return 0;
+        }
+        if (argc == 5 && !strcmp(argv[1], "wheel")) {
+            CGPoint at = CGPointMake(atof(argv[2]), atof(argv[3]));
+            CGEventRef move = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, at, kCGMouseButtonLeft), wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, atoi(argv[4]));
+            CGEventPost(kCGHIDEventTap, move); usleep(50000);
+            CGEventPost(kCGHIDEventTap, wheel);
+            CFRelease(move); CFRelease(wheel);
             return 0;
         }
         if (argc != 3 || strcmp(argv[1], "watch")) return 2;
