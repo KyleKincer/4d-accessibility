@@ -41,6 +41,15 @@ BOOL AXBGridRowAllowsSelection(NSDictionary *descriptor, NSString *row) {
     return ![descriptor[@"unselectable"] containsObject:row] &&
         (descriptor[@"uneditable"] || ![descriptor[@"disabled"] containsObject:row]);
 }
+NSArray *AXBGridUniformRow(NSDictionary *layout, NSUInteger row) {
+    double top = [layout[@"uniformRows"][0] doubleValue], height = [layout[@"uniformRows"][1] doubleValue];
+    NSArray *extents = layout[@"shownRows"][@"extents"];
+    if (!extents.count) return @[@(top + height * row), @(height)];
+    NSUInteger first = [layout[@"shownRows"][@"first"] unsignedIntegerValue], after = first + extents.count;
+    if (row >= first && row < after) return extents[row - first];
+    if (row < first) return @[@([extents[0][0] doubleValue] - height * (first - row)), @(height)];
+    return @[@([extents.lastObject[0] doubleValue] + [extents.lastObject[1] doubleValue] + height * (row - after)), @(height)];
+}
 BOOL AXBGridSelectionKnown(NSDictionary *descriptor) {
     return !descriptor[@"selectionKnown"] || [descriptor[@"selectionKnown"] boolValue];
 }
@@ -216,6 +225,17 @@ NSString *AXBValidateGrid(id descriptor) {
             if ([uniform[1] doubleValue] <= 0) return @"invalid grid layout size";
             if (fabs([uniform[0] doubleValue] + [uniform[1] doubleValue] * [descriptor[@"rows"] count]) > 1000000000) return @"invalid grid layout coordinate";
         }
+        // Of rows of several heights, those on screen: their index from 0 and each one's [top, height].
+        id shown = layout[@"shownRows"];
+        if (shown) {
+            if (!uniform || ![shown isKindOfClass:NSDictionary.class] || !Integer(shown[@"first"]) || ![shown[@"extents"] isKindOfClass:NSArray.class] ||
+                [shown[@"first"] unsignedIntegerValue] + [shown[@"extents"] count] > [descriptor[@"rows"] count]) return @"invalid shown grid rows";
+            for (id extent in shown[@"extents"]) {
+                if (![extent isKindOfClass:NSArray.class] || [extent count] != 2) return @"invalid shown grid rows";
+                for (id number in extent) if (![number isKindOfClass:NSNumber.class] || Bool(number) || !std::isfinite([number doubleValue]) || fabs([number doubleValue]) > 1000000000) return @"invalid shown grid rows";
+                if ([extent[1] doubleValue] <= 0) return @"invalid shown grid rows";
+            }
+        }
         for (NSString *axis in uniform ? @[@"columns"] : @[@"rows", @"columns"]) {
             id extents = layout[axis];
             if (![extents isKindOfClass:NSArray.class] || [extents count] != [descriptor[axis] count]) return @"incomplete grid layout";
@@ -262,6 +282,8 @@ NSString *AXBValidateGridPage(id page) {
                 !Text(cell[@"value"], AXBLimits::text) || !Bool(cell[@"enabled"]) || !Bool(cell[@"editable"])) return @"invalid grid cell";
             if (cell[@"role"] && ![@[@"text", @"checkbox", @"popup", @"button"] containsObject:cell[@"role"]]) return @"invalid grid cell role";
             if (cell[@"label"] && !Text(cell[@"label"], 512)) return @"invalid grid cell label";
+            if (cell[@"unread"] && !Bool(cell[@"unread"])) return @"invalid grid cell reading";
+            if ([cell[@"unread"] boolValue] && ([cell[@"value"] length] || cell[@"checked"])) return @"an unread grid cell must omit its value";
             if (cell[@"protected"] && !Bool(cell[@"protected"])) return @"invalid grid cell protection";
             if ([cell[@"protected"] boolValue] && ([cell[@"value"] length] || [cell[@"editable"] boolValue] || cell[@"checked"])) return @"a protected grid cell must omit its value";
             if (cell[@"focusable"] && !Bool(cell[@"focusable"])) return @"invalid grid cell focus capability";

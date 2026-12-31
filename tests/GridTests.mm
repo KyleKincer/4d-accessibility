@@ -303,6 +303,18 @@ int main(void) {
         Check(AXBValidateGrid(uniform) == nil, "uniform rows describe every logical row with one origin and height");
         badGeometry = Copy(uniform); badGeometry[@"layout"][@"rows"] = geometry[@"layout"][@"rows"];
         Check(AXBValidateGrid(badGeometry) != nil, "uniform rows cannot also list rows");
+        NSMutableDictionary *mixed = Copy(uniform);
+        mixed[@"layout"][@"shownRows"] = @{@"first": @1, @"extents": @[@[@10, @40], @[@50, @18]]};
+        NSMutableDictionary *one = Copy(mixed);
+        one[@"layout"][@"shownRows"] = @{@"first": @1, @"extents": @[@[@10, @40]]};
+        Check(AXBValidateGrid(one) == nil, "rows on screen may give their own heights");
+        Check([AXBGridUniformRow(mixed[@"layout"], 1) isEqual:@[@10, @40]] && [AXBGridUniformRow(mixed[@"layout"], 2) isEqual:@[@50, @18]] &&
+              [AXBGridUniformRow(mixed[@"layout"], 0) isEqual:@[@(-8), @18]] && [AXBGridUniformRow(mixed[@"layout"], 3) isEqual:@[@68, @18]],
+              "rows on screen are exact, and the others follow from them without overlapping");
+        mixed[@"layout"][@"shownRows"] = @{@"first": @([uniform[@"rows"] count] - 1), @"extents": @[@[@10, @40], @[@50, @18]]};
+        Check(AXBValidateGrid(mixed) != nil, "rows on screen must be among the rows");
+        mixed[@"layout"][@"shownRows"] = @{@"first": @1, @"extents": @[@[@10, @0]]};
+        Check(AXBValidateGrid(mixed) != nil, "a row on screen must have a height");
         badGeometry = Copy(uniform); badGeometry[@"layout"][@"uniformRows"] = @[@0, @0];
         Check(AXBValidateGrid(badGeometry) != nil, "uniform rows need a positive height");
         badGeometry = Copy(uniform); badGeometry[@"layout"][@"uniformRows"] = @[@0];

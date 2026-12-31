@@ -205,6 +205,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     if ([self isProtected]) return @"";
     NSDictionary *focus = self.holdsFocus ? self.table.grid.descriptor[@"focused"] : nil;
     id value = focus[@"value"] ?: self.value[@"value"];
+    if ([self.value[@"unread"] boolValue] && !focus[@"value"]) return nil;
     if (!value && self.isAccessibilityElement) {
         self.waitingForValue = YES;
         self.table.lastWaitingCell = self;
@@ -213,7 +214,8 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     }
     return value;
 }
-- (NSString *)accessibilityHelp { return self.value ? nil : @"Loading cell value"; }
+// A list of database fields holds the rows on screen only, and no others are loaded to be read.
+- (NSString *)accessibilityHelp { return !self.value ? @"Loading cell value" : [self.value[@"unread"] boolValue] ? @"Not read: this row is not on screen" : nil; }
 - (BOOL)isAccessibilityEnabled { return [super isAccessibilityEnabled] && self.row.isAccessibilityEnabled && ![self.table.grid.descriptor[@"disabled"] containsObject:self.row.key] && [self.table column:self.columnKey].isAccessibilityEnabled && (!self.value || [self.value[@"enabled"] boolValue]); }
 // Whether the list, row and column allow editing. The cell's own value decides the rest.
 - (BOOL)placeAllowsEditing {
@@ -444,6 +446,10 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 - (id)accessibilityParent { return self.cell; }
 - (NSString *)accessibilityRole {
     if (AXBGridRowIsGroup(self.table.grid.descriptor, self.cell.row.key)) return NSAccessibilityStaticTextRole;
+    // An open cell is typed into, also where the bridge itself cannot edit the column. A password in
+    // one must be a secure field, or VoiceOver could say the keys.
+    NSDictionary *focus = self.cell.holdsFocus ? self.table.grid.descriptor[@"focused"] : nil;
+    if (focus[@"value"] || [focus[@"protected"] boolValue]) return NSAccessibilityTextFieldRole;
     NSUInteger column = [self.table.grid indexOfColumn:self.cell.columnKey];
     return column != NSNotFound && [self.table.grid.descriptor[@"columns"][column][@"editable"] boolValue] ? NSAccessibilityTextFieldRole : NSAccessibilityStaticTextRole;
 }
@@ -813,7 +819,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     NSUInteger r = [self.grid indexOfRow:row], c = [self.grid indexOfColumn:column];
     if (r == NSNotFound || c == NSNotFound) return NSZeroRect;
     NSArray *uniform = layout[@"uniformRows"], *horizontal = layout[@"columns"][c];
-    NSArray *vertical = uniform ? @[@([uniform[0] doubleValue] + [uniform[1] doubleValue] * r), uniform[1]] : layout[@"rows"][r];
+    NSArray *vertical = uniform ? AXBGridUniformRow(layout, r) : layout[@"rows"][r];
     NSRect rect = NSMakeRect([horizontal[0] doubleValue], [vertical[0] doubleValue], [horizontal[1] doubleValue], [vertical[1] doubleValue]);
     return [self.owner.window convertRectToScreen:[self.owner convertRect:rect toView:nil]];
 }

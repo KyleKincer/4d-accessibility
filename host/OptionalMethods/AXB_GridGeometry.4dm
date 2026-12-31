@@ -31,6 +31,13 @@ If ($grid.layout#Null)
  If ($grid.layout.uniformRows#Null)
   // Rows of one height: only their origin moves.
   $result.layout:=New object("uniformRows"; New collection($grid.layout.uniformRows[0]+$offset[1]; $grid.layout.uniformRows[1]); "columns"; $columns)
+  If ($grid.layout.shownRows#Null)
+   $rows:=New collection
+   For each ($frame; $grid.layout.shownRows.extents)
+    $rows.push(New collection($frame[0]+$offset[1]; $frame[1]))
+   End for each
+   $result.layout.shownRows:=New object("first"; $grid.layout.shownRows.first; "extents"; $rows)
+  End if
  Else
   $rows:=$grid.layout.rows
   If ($offset[1]#0)

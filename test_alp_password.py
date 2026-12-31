@@ -123,8 +123,8 @@ STATE = """  If (File("/RESOURCES/summaries.txt").exists)
 """
 
 
-def prepare(server, vendor, plugin, components, configured, *, arrays=ARRAYS, startup=STARTUP, form=FORM, objects=None, extra=None, catalog=None, forms=None):
-    """The compiled fixture project. test_alp_sources.py passes its own arrays, methods and catalog."""
+def prepare(server, vendor, plugin, components, configured, *, arrays=ARRAYS, startup=STARTUP, form=FORM, objects=None, extra=None, catalog=None, forms=None, events=("onLoad", "onTimer")):
+    """The compiled fixture project. test_alp_sources.py, test_alp_cells.py and test_alp_fields.py pass their own parts."""
     if FIXTURE.exists():
         shutil.rmtree(FIXTURE)
     project = project_at(FIXTURE, "HiddenText")
@@ -152,13 +152,13 @@ def prepare(server, vendor, plugin, components, configured, *, arrays=ARRAYS, st
             form_method = form_method.replace("//STATE\n", STATE)
     (methods / "Compiler_Pw.4dm").write_text("\n".join(declarations) + "\n")
     (methods / "PwForm.4dm").write_text(form_method)
-    (methods / "PwError.4dm").write_text('File("/RESOURCES/error.json").setText(JSON Stringify(New object("error"; Error; "method"; Error method; "line"; Error line)))\n')
+    (methods / "PwError.4dm").write_text('File("/RESOURCES/error.json").setText(JSON Stringify(New object("error"; Error; "method"; Error method; "line"; Error line; "doing"; Form.doing)))\n')
     (methods / "PwFailed.4dm").write_text('#DECLARE($failure : Object)\nFile("/RESOURCES/error.json").setText(JSON Stringify($failure))\n')
     (sources / "DatabaseMethods").mkdir()
     (sources / "DatabaseMethods/onStartup.4dm").write_text(startup)
     (sources / "Forms/Hidden").mkdir(parents=True)
     (sources / "Forms/Hidden/form.4DForm").write_text(json.dumps({
-        "windowTitle": TITLE, "width": 640, "height": 360, "method": "PwForm", "events": ["onLoad", "onTimer"],
+        "windowTitle": TITLE, "width": 640, "height": 360, "method": "PwForm", "events": list(events),
         "pages": [None, {"objects": objects or {
             "Note": {"type": "input", "dataSource": "Form.note", "left": 10, "top": 10, "width": 200, "height": 22},
             "Lines": {"type": "plugin", "pluginAreaKind": "%AreaListPro", "dataSource": "", "dataSourceTypeHint": "integer",
@@ -300,7 +300,7 @@ def run(project, compiled, configured, report, old=False):
         app.set_boolean("AXFrontmost", True)  # The vendor's demonstration notice needs it.
         time.sleep(1)
         wait_for_start(process, project, state, BUILD, timeout=60, awake=False, area_list_demo=True, area_list_title=demo_title())
-        check(state()["compiled"] is compiled, "4D runs in the intended mode")
+        check(ax.wait_for(state, "The state file was not written", timeout=10)["compiled"] is compiled, "4D runs in the intended mode")
         window = next(w for w in app.read("AXWindows") if w.read("AXTitle") == TITLE)
 
         # Dormant: a client that asks only what has the focus and what is at a point.

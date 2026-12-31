@@ -1,5 +1,22 @@
 # Configure AreaList Pro grids
 
+## What an area has without configuration
+
+With the plugin, the component and the AreaList adapter installed, every AreaList area on every form has its rows, columns, header titles, displayed values, selection and open editor. No entry in `options.grids` is needed. Configure a grid for what AreaList cannot say itself: row keys that follow a record, a scope, and descriptions for picture and custom columns.
+
+- **Rows** are keyed by their place among the rows that are not hidden, so a key names a place, not a record. After a sort or a new selection the same keys hold other rows, and their values are read again. For up to 1.2 seconds a client can read the list as it was, and an action on a row it read before the change selects whatever is in that place now. Read a row again before acting on it.
+- **Columns** are `column.N`, where N is AreaList's own column number. It stays the same when the user moves, hides or locks columns.
+- **Up to 100,000 rows.** Only the rows on screen are measured. A longer list is named as one table without cells. In a list of over 2,000 rows that has hidden rows or rows of several heights, the frames of rows off screen are estimates; those on screen are exact.
+- **Database fields.** A list of fields has the values of the records on screen. Others say "Not read: this row is not on screen", because reading them would load records. Its cells are read only.
+- **Entity selections and collections** are named as one table without cells.
+- **Calculated columns** have a value once AreaList has drawn the row. The bridge does not run the column's method.
+- **Passwords and hidden cells** publish nothing, as in a configured grid.
+- **Other layouts.** A transposed or hierarchical area, or one with several lines of cells for each row, is named as one table without cells.
+
+This needs an active bridge. While it is dormant, a [light answer](https://github.com/KyleKincer/4d-accessibility/blob/main/PERFORMANCE.md#light-answers-while-dormant) names the area only.
+
+## Configure one
+
 Add an `areaList` entry to the same `options.grids` object that `AXB_Configure` returns, with the root [lifecycle area](AREA-INTEGRATION.md) in place. Fields and buttons remain automatically discovered. [GRIDS](GRIDS.md) owns the contracts shared with native grids: the [loading guard](GRIDS.md#gate-loading-and-record-changes), [temporary keys for unsaved rows](GRIDS.md#give-unsaved-rows-temporary-keys), [column `automationKey`](GRIDS.md#describe-custom-native-grid-columns) and the [selection callback](GRIDS.md#reuse-the-existing-selection-controller). For a whole form, see the [record-editor example](examples/RECORD-EDITOR.md).
 
 Work through the sections in order. Preflight decides whether the area can use this adapter at all.

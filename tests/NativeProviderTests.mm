@@ -1770,6 +1770,24 @@ static void ProtectedCellTest(void) {
     Check([[text accessibilityValue] isEqual:@""] && ![text accessibilitySelectedText].length, "a cell last read as protected withholds its editor's text");
     publish(@{@"row": @"one", @"column": @"code", @"value": @"Plain", @"selection": @[@0, @3]}, @{@"column": @"code", @"value": @"Plain", @"enabled": @YES, @"editable": @YES});
     Check([[text accessibilityValue] isEqual:@"Plain"] && [[text accessibilitySelectedText] isEqual:@"Pla"] && ![text accessibilitySubrole], "an ordinary cell keeps its text and selection");
+    grid[@"generation"] = @"readonly"; grid[@"columns"] = @[@{@"id": @"code", @"label": @"Code", @"enabled": @YES, @"editable": @NO}];
+    snapshot[@"revision"] = @(++revision); [grid removeObjectForKey:@"focused"];
+    void (^publishReadOnly)(NSDictionary *) = ^(NSDictionary *focused) {
+        if (focused) grid[@"focused"] = focused;
+        snapshot[@"revision"] = @(++revision);
+        snapshot[@"nodes"] = @[@{@"id": @"items", @"role": @"table", @"label": @"Items", @"value": @"", @"visible": @YES, @"enabled": @YES,
+                                 @"frame": @[@10, @20, @300, @140], @"grid": [grid copy]}];
+        NSDictionary *page = @{@"node": @"items", @"generation": @"readonly", @"order": @1, @"row": @0, @"column": @0, @"rows": @[@{@"id": @"one", @"cells": @[hidden]}]};
+        Check([Exchange(window, 9033, 1, session, snapshot, nil, nil, nil, @[page])[@"ok"] boolValue], "read-only grid snapshot accepted"); Pump();
+    };
+    publishReadOnly(nil);
+    table = Provider(window).accessibilityChildren.firstObject;
+    text = [[table accessibilityCellForColumn:0 row:0] accessibilityChildren][0];
+    Check([[text accessibilityRole] isEqual:NSAccessibilityStaticTextRole], "a closed cell of a read-only column is static text");
+    publishReadOnly(@{@"row": @"one", @"column": @"code", @"protected": @YES});
+    text = [[table accessibilityCellForColumn:0 row:0] accessibilityChildren][0];
+    Check([[text accessibilityRole] isEqual:NSAccessibilityTextFieldRole] && [[text accessibilitySubrole] isEqual:NSAccessibilitySecureTextFieldSubrole] && [[text accessibilityValue] isEqual:@""] &&
+          !AXBAttributeIsSettable(text, NSAccessibilityValueAttribute), "a protected cell opened in a read-only column is a secure field, still not editable by a client");
     [window close]; Pump();
 }
 static void GridControlsTest(void) {

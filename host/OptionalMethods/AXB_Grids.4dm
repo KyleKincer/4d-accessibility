@@ -226,7 +226,7 @@ For ($position; 1; Size of array($objects))
   Else
    $probe:=Null
    EXECUTE METHOD("AXB_ALPGrid"; $probe; "probe"; New object("objectName"; $name); New object; New object)
-   If (($probe#Null) && (Value type($probe)=Is object) && ($probe.isAreaList=True) && (Num($probe.rows)<=2000))
+   If (($probe#Null) && (Value type($probe)=Is object) && ($probe.isAreaList=True))
     $autoLabel:=""
     If (($view.options.controls#Null) && ($view.options.controls[$name]#Null) && (Value type($view.options.controls[$name].label)=Is text) && ($view.options.controls[$name].label#""))
      $autoLabel:=$view.options.controls[$name].label
@@ -355,6 +355,10 @@ For each ($name; $configured)
     return New object("ok"; False; "error"; "areaListProviderUnavailable")
    End if
    $state.helpers:=$alpHelpers
+   If ($state.compactRows=Null)
+    $reply:=AXB_Host("info"; New object)
+    $state.compactRows:=($reply.ok=True) && (Value type($reply.nativeStatus)=Is text) && (Position("; compactGridRows 1;"; $reply.nativeStatus)>0)
+   End if
    If (($request.operation="describe") | ($request.node=$id))
     EXECUTE METHOD("AXB_ALPGrid"; $reply; $request.operation; $options; $state; $request)
     If ($request.operation#"describe")
@@ -366,8 +370,8 @@ For each ($name; $configured)
      End if
      return $reply
     End if
-    If (($options.auto=True) && ($reply.nodes.length>0) && ($reply.nodes[0].grid=Null) && ($state.suspended#True))
-     // Its cells cannot be read: the area is named, as one table.
+    If (($options.auto=True) && ($reply.nodes.length>0) && ($reply.nodes[0].grid=Null))
+     // A layout whose cells cannot be told apart surely: the area is named, as one table.
      $reply.nodes[0].label:=$options.label
      $reply.nodes[0].enabled:=OBJECT Get enabled(*; $name)
     End if
