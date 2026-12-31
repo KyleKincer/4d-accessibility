@@ -262,6 +262,8 @@ NSString *AXBValidateGridPage(id page) {
                 !Text(cell[@"value"], AXBLimits::text) || !Bool(cell[@"enabled"]) || !Bool(cell[@"editable"])) return @"invalid grid cell";
             if (cell[@"role"] && ![@[@"text", @"checkbox", @"popup", @"button"] containsObject:cell[@"role"]]) return @"invalid grid cell role";
             if (cell[@"label"] && !Text(cell[@"label"], 512)) return @"invalid grid cell label";
+            if (cell[@"unread"] && !Bool(cell[@"unread"])) return @"invalid grid cell reading";
+            if ([cell[@"unread"] boolValue] && ([cell[@"value"] length] || cell[@"checked"])) return @"an unread grid cell must omit its value";
             if (cell[@"protected"] && !Bool(cell[@"protected"])) return @"invalid grid cell protection";
             if ([cell[@"protected"] boolValue] && ([cell[@"value"] length] || [cell[@"editable"] boolValue] || cell[@"checked"])) return @"a protected grid cell must omit its value";
             if (cell[@"focusable"] && !Bool(cell[@"focusable"])) return @"invalid grid cell focus capability";

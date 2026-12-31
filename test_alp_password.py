@@ -124,7 +124,7 @@ STATE = """  If (File("/RESOURCES/summaries.txt").exists)
 
 
 def prepare(server, vendor, plugin, components, configured, *, arrays=ARRAYS, startup=STARTUP, form=FORM, objects=None, extra=None, catalog=None, forms=None):
-    """The compiled fixture project. test_alp_sources.py passes its own arrays, methods and catalog."""
+    """The compiled fixture project. test_alp_sources.py and test_alp_cells.py pass their own parts."""
     if FIXTURE.exists():
         shutil.rmtree(FIXTURE)
     project = project_at(FIXTURE, "HiddenText")

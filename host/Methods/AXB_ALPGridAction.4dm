@@ -42,6 +42,9 @@ If ($operation="readGrid")
     $rows.push(New object("id"; $key; "cells"; $cells))
    End for
    $result.pages.push(New object("node"; $query.node; "generation"; $descriptor.generation; "order"; $descriptor.order; "row"; $start; "column"; $firstColumn; "rows"; $rows))
+   If ($descriptor.values#Null)
+    $result.pages[$result.pages.length-1].values:=$descriptor.values
+   End if
   End if
  End for each
  return

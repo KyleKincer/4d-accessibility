@@ -205,6 +205,7 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     if ([self isProtected]) return @"";
     NSDictionary *focus = self.holdsFocus ? self.table.grid.descriptor[@"focused"] : nil;
     id value = focus[@"value"] ?: self.value[@"value"];
+    if ([self.value[@"unread"] boolValue] && !focus[@"value"]) return nil;
     if (!value && self.isAccessibilityElement) {
         self.waitingForValue = YES;
         self.table.lastWaitingCell = self;
@@ -213,7 +214,8 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
     }
     return value;
 }
-- (NSString *)accessibilityHelp { return self.value ? nil : @"Loading cell value"; }
+// A list of database fields holds the rows on screen only, and no others are loaded to be read.
+- (NSString *)accessibilityHelp { return !self.value ? @"Loading cell value" : [self.value[@"unread"] boolValue] ? @"Not read: this row is not on screen" : nil; }
 - (BOOL)isAccessibilityEnabled { return [super isAccessibilityEnabled] && self.row.isAccessibilityEnabled && ![self.table.grid.descriptor[@"disabled"] containsObject:self.row.key] && [self.table column:self.columnKey].isAccessibilityEnabled && (!self.value || [self.value[@"enabled"] boolValue]); }
 // Whether the list, row and column allow editing. The cell's own value decides the rest.
 - (BOOL)placeAllowsEditing {
