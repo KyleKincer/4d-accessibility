@@ -289,6 +289,8 @@ static id CloseObserver;
 @property(nonatomic, copy) NSDictionary *facts;
 // For a part of its object, such as a cell: where it was found, in the object's layer.
 @property(nonatomic, copy) NSValue *part;
+// For a cell last seen open for typing: its row, its place and how far the list was scrolled.
+@property(nonatomic, copy) NSDictionary *opened;
 @property(nonatomic) NSTimeInterval readAt;
 // The whole text of the field from 4D's editor, last read while it had the focus, with what 4D
 // drew of it then and when that was.
@@ -297,6 +299,7 @@ static id CloseObserver;
 // Once a field has drawn a password's marks, it never reports a value again.
 @property(nonatomic) BOOL secure;
 - (void)refresh;
+- (void)refreshNow;
 @end
 
 static NSMutableDictionary<NSString *, AXBLightElement *> *Elements;
@@ -305,8 +308,12 @@ static const NSUInteger ElementLimit = 512;
 static std::atomic<bool> NotificationWanted{false};
 
 static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *path, NSValue *part);
+static NSDictionary *DescribeClosed(NSInteger windowNumber, NSArray<NSString *> *path, NSDictionary *cell);
+
+static NSString *Trimmed(NSString *text) { return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
 
 @implementation AXBLightElement
+- (void)refreshNow { self.readAt = 0; [self refresh]; }
 - (void)refresh {
     if (Ran(^{ [self read]; })) return;
     // What the object holds now is not known.
@@ -320,6 +327,9 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
     self.readAt = now;
     // A window that closed leaves the last facts: the client can still learn what it clicked.
     NSDictionary *facts = DescribePath(self.windowNumber, self.layerPath, self.part);
+    if (self.opened && !([facts[@"identifier"] isEqual:self.facts[@"identifier"]] && [facts[@"opened"][@"row"] isEqual:self.opened[@"row"]]))
+        // Closed since. Its place is known exactly, while the list has not scrolled.
+        facts = DescribeClosed(self.windowNumber, self.layerPath, self.facts) ?: facts ? @{} : nil;
     if ([facts[@"identifier"] isEqual:self.facts[@"identifier"]]) [self adopt:facts];
     else if (facts && self.part) {
         // Another cell is there now, as after a scroll: what this one holds is no longer known.
@@ -330,18 +340,30 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 }
 - (void)adopt:(NSDictionary *)facts {
     if ([facts[@"secure"] boolValue]) self.secure = YES;
+    self.opened = facts[@"opened"];
     NSMutableDictionary *kept = [facts mutableCopy];
+    // Text that 4D has not drawn any of yet may be a password's: it is held here, and given only once
+    // 4D draws all of it.
+    NSString *undrawn = facts[@"undrawn"];
+    [kept removeObjectsForKeys:@[@"undrawn", @"taken"]];
     if (self.secure) { self.editorText = self.editorDrawn = nil; [kept removeObjectForKey:@"drawn"]; [kept removeObjectForKey:@"value"]; [kept removeObjectForKey:@"complete"]; }
     else if ([facts[@"complete"] boolValue]) {
         self.editorText = facts[@"value"]; self.editorDrawn = facts[@"drawn"];
+        self.editorAt = NSProcessInfo.processInfo.systemUptime;
+    } else if (undrawn) {
+        self.editorText = undrawn; self.editorDrawn = nil;
         self.editorAt = NSProcessInfo.processInfo.systemUptime;
     } else if (self.editorText) {
         // 4D draws only the part of a long value that fits: just after the focus leaves, the editor's
         // text is still the whole of it, as long as 4D draws the same. Anything else, such as a
         // handler's correction or another record, is a new value of which only the drawn part is known.
-        BOOL same = [self.editorDrawn isEqual:facts[@"drawn"]] && NSProcessInfo.processInfo.systemUptime - self.editorAt < 2;
-        if (same) { kept[@"value"] = self.editorText; kept[@"complete"] = @YES; }
-        else self.editorText = self.editorDrawn = nil;
+        // A closed cell, and a field typed in faster than 4D drew it, now show all of what was typed.
+        NSString *shown = self.part ? facts[@"value"] ?: facts[@"taken"] : facts[@"drawn"], *typed = Trimmed(self.editorText);
+        BOOL whole = [shown isKindOfClass:NSString.class] && typed.length && [typed isEqual:shown];
+        BOOL same = (whole || (self.editorDrawn && [self.editorDrawn isEqual:facts[@"drawn"]])) && NSProcessInfo.processInfo.systemUptime - self.editorAt < 2;
+        if (same) { kept[@"value"] = self.editorText; kept[@"complete"] = kept[@"field"] = @YES; }
+        // 4D can still be about to draw a cell that has just closed.
+        else if (!self.opened) self.editorText = self.editorDrawn = nil;
     }
     self.facts = kept;
 }
@@ -359,6 +381,8 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 - (NSString *)accessibilityPlaceholderValue { return self.facts[@"placeholder"]; }
 - (id)accessibilityValue { [self refresh]; return self.facts[@"value"]; }
 - (NSRect)accessibilityFrame { return [self.facts[@"frame"] rectValue]; }
+// The place in the list of a row whose identifier has only its place on screen.
+- (NSRange)accessibilityRowIndexRange { return NSMakeRange((NSUInteger)[self.facts[@"index"] integerValue], 1); }
 // Left out where it is not known, rather than claimed.
 - (BOOL)isAccessibilityEnabled { return [self.facts[@"enabled"] boolValue]; }
 - (BOOL)isAccessibilityFocused {
@@ -370,6 +394,7 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 // These answers only describe: acting on a control wakes the bridge first.
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
     if (selector == @selector(isAccessibilityEnabled) && !self.facts[@"enabled"]) return NO;
+    if (selector == @selector(accessibilityRowIndexRange) && !self.facts[@"index"]) return NO;
     if (selector == @selector(accessibilityPerformPress) || selector == @selector(setAccessibilityValue:) || selector == @selector(setAccessibilityFocused:)) return NO;
     return [super isAccessibilitySelectorAllowed:selector];
 }
@@ -393,7 +418,8 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
 static AXBLightElement *ElementFor(NSInteger windowNumber, NSArray<NSString *> *path, NSDictionary *facts) {
     if (!facts[@"identifier"]) return nil;
     if (!Elements) { Elements = [NSMutableDictionary new]; ElementOrder = [NSMutableArray new]; }
-    NSString *key = [NSString stringWithFormat:@"%ld %@ %@", (long)windowNumber, facts[@"identifier"], [path componentsJoinedByString:@"/"] ?: @""];
+    // Rows that take the same place on screen in turn are not one cell.
+    NSString *key = [NSString stringWithFormat:@"%ld %@ %@ %@", (long)windowNumber, facts[@"identifier"], [path componentsJoinedByString:@"/"] ?: @"", facts[@"index"] ?: @""];
     AXBLightElement *element = Elements[key];
     if (element) [ElementOrder removeObject:key];
     else {
@@ -411,8 +437,6 @@ static AXBLightElement *ElementFor(NSInteger windowNumber, NSArray<NSString *> *
 }
 
 // MARK: Describing one object
-
-static NSString *Trimmed(NSString *text) { return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
 
 static NSString *Drawn(CALayer *layer) {
     NSMutableArray *parts = [NSMutableArray new];
@@ -472,13 +496,16 @@ static NSString *CaptionFor(CALayer *layer, NSRect area, CALayer *context, NSDic
 
 // The whole text of the focused field, from 4D's editor. It is used only where 4D already drew a
 // part of it: a password's editor holds the password, and what 4D drew tells it apart.
-static NSString *EditorText(NSWindow *window, NSString *drawn, NSString *placeholder = nil) {
+static NSString *EditorText(NSWindow *window, NSString *drawn, NSString *placeholder = nil, NSString **undrawn = nullptr) {
     id client = window.firstResponder;
     if (!window.isKeyWindow || DrawsMarks(drawn) || ![client conformsToProtocol:@protocol(NSTextInputClient)]) return nil;
     if (![client respondsToSelector:@selector(attributedSubstringForProposedRange:actualRange:)] || [client hasMarkedText]) return nil;
     NSString *text = [[client attributedSubstringForProposedRange:NSMakeRange(0, 65536) actualRange:NULL] string];
     // An empty field draws nothing, or its placeholder.
-    if (!drawn.length || [drawn isEqual:placeholder]) return text.length ? nil : @"";
+    if (!drawn.length || [drawn isEqual:placeholder]) {
+        if (text.length && undrawn) *undrawn = text;
+        return text.length ? nil : @"";
+    }
     return [text containsString:drawn] ? text : nil;
 }
 
@@ -610,7 +637,7 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     if (known) sized[@"placed"] = known;
     NSDictionary *model = AXBGenericFormsListbox(layer, sized);
     NSArray<NSDictionary *> *columns = model[@"columns"], *rows = MergedRows(model[@"rows"]);
-    if (!rows.count) return nil;
+    if (!rows.count && !open) return nil; // The first cell opened in a blank list is certain without them.
     if (!known) known = DefinedColumns(columns, defined, NSMaxX(object));
     if (!known.count || known.count > columns.count) return nil;
     NSUInteger column = NSNotFound;
@@ -710,17 +737,64 @@ static NSDictionary *OpenCell(const AXBPlace &place, CALayer *layer, NSDictionar
     NSMutableDictionary *cell = [CellAt(layer, info, middle, table, AXBRecordScrollTop(place.window, path), AXBRecordHeaderHeight(place.window, path), AXBRecordColumns(place.window, path), AXBRecordScrollLeft(place.window, path), AXBRecordOpenColumn(place.window, path), row, area) mutableCopy];
     if (![cell[@"role"] isEqual:NSAccessibilityCellRole]) return nil;
     [cell removeObjectForKey:@"value"];
+    cell[@"opened"] = @{@"row": @(row), @"column": AXBRecordOpenColumn(place.window, path) ?: @"", @"scroll": @[AXBRecordScrollTop(place.window, path) ?: @-1, AXBRecordScrollLeft(place.window, path) ?: @-1]};
     NSString *drawn = AXBDrawnBlank(editor) ? @"" : Drawn(editor), *key = [cell[@"identifier"] lastPathComponent];
     BOOL secure = DrawsMarks(drawn);
     for (NSDictionary *column in info[@"columns"])
         if ([AXBIdentifierSegment(column[@"key"]) isEqual:key]) secure |= NamesPassword(@{@"label": column[@"header"]}, column[@"key"]);
     if (secure) cell[@"secure"] = @YES;
     else {
-        NSString *whole = EditorText(place.window, drawn);
+        NSString *undrawn = nil, *whole = EditorText(place.window, drawn, nil, &undrawn);
         cell[@"field"] = @YES; cell[@"drawn"] = drawn;
+        if (undrawn) cell[@"undrawn"] = undrawn;
         if (whole) { cell[@"value"] = whole; cell[@"complete"] = @YES; }
     }
     cell[@"at"] = [NSValue valueWithPoint:NSPointFromCGPoint(middle)];
+    return cell;
+}
+
+// The form a list subform repeats for each record.
+static NSDictionary *RowForm(CALayer *context, NSDictionary *info) {
+    NSString *name = [info[@"listForm"] isKindOfClass:NSString.class] ? info[@"listForm"] : nil;
+    if (!name.length) return nil;
+    if ([info[@"table"] isKindOfClass:NSNumber.class]) return FormNamed([NSString stringWithFormat:@"TableForms/%ld/%@", (long)[info[@"table"] integerValue], name]);
+    // The definition names the table: only the one form that has every column drawn.
+    NSDictionary *found = nil;
+    for (NSString *key in IndexKeys) {
+        if (![key hasPrefix:@"TableForms/"] || ![key.lastPathComponent isEqual:name]) continue;
+        NSDictionary *form = FormNamed(key);
+        BOOL all = form != nil;
+        for (CALayer *layer in context.sublayers)
+            if ([layer.name hasPrefix:@"body_"] && !form[@"objects"][[layer.name substringFromIndex:5]]) all = NO;
+        if (!all) continue;
+        if (found) return nil;
+        found = form;
+    }
+    return found;
+}
+
+// The cell of a list subform that is open for typing. 4D draws a column's records into one layer, and
+// moves the field in it to the row being edited. The bridge names these rows by their records'
+// keys, which only 4D knows: here it is the place on screen, with the row's place in the list beside it.
+static NSDictionary *OpenListCell(const AXBPlace &place, CALayer *layer, NSDictionary *info, NSArray<NSString *> *path, NSString *table) {
+    NSArray<NSString *> *focused = AXBRecordFocusedPath(place.window);
+    NSInteger row = 0, first = 0;
+    if (focused.count != path.count + 1 || ![[focused subarrayWithRange:NSMakeRange(0, path.count)] isEqual:path] || !AXBRecordListRows(place.window, path, &row, &first) || !row) return nil;
+    CALayer *inner = AXBInternalSubformContext(layer), *body = AXBInternalFormChild(inner, [@"body_" stringByAppendingString:focused.lastObject]);
+    CALayer *field = AXBInternalFormChild(body, focused.lastObject);
+    NSDictionary *item = field && !field.hidden ? RowForm(inner, info)[@"objects"][focused.lastObject] : nil;
+    if (![@[@"input", @"combo"] containsObject:item[@"type"] ?: @""]) return nil;
+    NSRect area = NSRectFromCGRect([layer convertRect:NSRectToCGRect(ObjectRect(field, item)) fromLayer:field]);
+    NSString *drawn = AXBDrawnBlank(field) ? @"" : Drawn(field);
+    NSMutableDictionary *cell = [@{@"identifier": AXBIdentifierAppend(table, @[@"visible", [NSString stringWithFormat:@"%ld", (long)(row - first + 1)], item[@"automationKey"] ?: focused.lastObject]),
+                                   @"role": NSAccessibilityCellRole, @"area": [NSValue valueWithRect:area], @"at": [NSValue valueWithPoint:NSMakePoint(NSMidX(area), NSMidY(area))],
+                                   @"index": @(row - 1), @"opened": @{@"row": @(row), @"scroll": @[@(first)], @"body": body.name,
+                                                                                                                    @"field": [NSValue valueWithRect:NSRectFromCGRect([layer convertRect:field.bounds fromLayer:field])]}} mutableCopy];
+    if (NamesPassword(item, focused.lastObject) || DrawsMarks(drawn)) { cell[@"secure"] = @YES; return cell; }
+    NSString *placeholder = AXBGenericFormsPlain(item[@"placeholder"]), *undrawn = nil, *whole = EditorText(place.window, drawn, placeholder, &undrawn);
+    cell[@"field"] = @YES; cell[@"drawn"] = drawn;
+    if (undrawn) cell[@"undrawn"] = undrawn;
+    if (whole) { cell[@"value"] = whole; cell[@"complete"] = @YES; }
     return cell;
 }
 
@@ -752,7 +826,8 @@ static NSDictionary *Describe(const AXBPlace &place, CALayer *context, NSDiction
         label = stored ?: CaptionFor(layer, area, context, objects) ?: placeholder ?: help ?: SourceName(info);
         if (NamesPassword(info, layer.name) || DrawsMarks(drawn)) { facts[@"secure"] = @YES; facts[@"role"] = NSAccessibilityTextFieldRole; }
         else {
-            NSString *whole = focused ? EditorText(place.window, drawn, placeholder) : nil;
+            NSString *undrawn = nil, *whole = focused ? EditorText(place.window, drawn, placeholder, &undrawn) : nil;
+            if (undrawn) facts[@"undrawn"] = undrawn;
             facts[@"field"] = @YES;
             facts[@"drawn"] = drawn;
             facts[@"value"] = whole ?: placeholder && [drawn isEqual:placeholder] ? whole ?: @"" : drawn;
@@ -794,6 +869,9 @@ static NSDictionary *Describe(const AXBPlace &place, CALayer *context, NSDiction
     } else if ([type isEqual:@"picture"]) {
         facts[@"role"] = NSAccessibilityImageRole;
         label = stored ?: help;
+    } else if (NSDictionary *cell = focused && [type isEqual:@"subform"] && info[@"listForm"] ? OpenListCell(place, layer, info, path, identifier) : nil) {
+        [facts removeObjectForKey:@"help"]; [facts addEntriesFromDictionary:cell];
+        facts[@"part"] = @YES; area = [cell[@"area"] rectValue];
     } else {
         // AreaList Pro areas and list subforms are tables 4D or a plugin draws whole.
         BOOL table = ([type isEqual:@"subform"] && info[@"listForm"]) || [info[@"pluginAreaKind"] isEqual:@"%AreaListPro"];
@@ -874,6 +952,15 @@ static BOOL PlaceOf(NSWindow *window, AXBPlace *place) {
     return YES;
 }
 
+static CALayer *LayerAt(const AXBPlace &place, NSArray<NSString *> *path) {
+    CALayer *context = place.form, *layer = nil;
+    for (NSString *name in path) {
+        layer = context ? AXBInternalFormChild(context, name) : nil;
+        context = layer ? AXBInternalSubformContext(layer) : nil;
+    }
+    return layer;
+}
+
 // The object at the end of a path of layer names, as it is now.
 static NSDictionary *DescribeIn(const AXBPlace &place, NSArray<NSString *> *path, BOOL focused, NSValue *part = nil) {
     CALayer *context = place.form;
@@ -901,6 +988,11 @@ static NSArray<NSString *> *FocusedPath(const AXBPlace &place) {
     if (!name) return nil;
     NSMutableArray<NSArray<NSString *> *> *found = [NSMutableArray new];
     FindNamed(place.form, name, @[], 0, found);
+    // A field in a row of a list subform: the list has the focus, and describes the cell.
+    if (!found.count) {
+        NSArray<NSString *> *recorded = AXBRecordFocusedPath(place.window);
+        return recorded.count > 1 ? [recorded subarrayWithRange:NSMakeRange(0, recorded.count - 1)] : nil;
+    }
     if (found.count <= 1) return found.firstObject;
     // Subforms can repeat a name: 4D's record is of the very object. Where it cannot be read, 4D's
     // text input stands in the one with the focus.
@@ -922,6 +1014,52 @@ static NSDictionary *DescribePath(NSInteger windowNumber, NSArray<NSString *> *p
     AXBPlace place;
     if (!IndexCurrent() || !PlaceOf([NSApp windowWithWindowNumber:windowNumber], &place)) return nil;
     NSDictionary *facts = DescribeIn(place, path, place.window.isKeyWindow && [FocusedPath(place) isEqual:path], part);
+    return IndexCurrent() ? facts : nil;
+}
+
+// A cell that was open for typing, now closed: the text 4D drew in its place, which is still the
+// place of the same row while the list is scrolled as it was.
+static NSDictionary *DescribeClosed(NSInteger windowNumber, NSArray<NSString *> *path, NSDictionary *cell) {
+    AXBPlace place;
+    NSDictionary *opened = cell[@"opened"];
+    if (!IndexCurrent() || !PlaceOf([NSApp windowWithWindowNumber:windowNumber], &place)) return nil;
+    CALayer *layer = LayerAt(place, path), *body = layer, *field = nil;
+    if (!layer) return nil;
+    NSArray *scroll = nil;
+    // Still open, as in a window behind: what the list draws under the editor is older.
+    if (opened[@"body"]) {
+        NSArray<NSString *> *focused = AXBRecordFocusedPath(place.window);
+        NSInteger row = 0, first = 0;
+        if (AXBRecordListRows(place.window, path, &row, &first) && row == [opened[@"row"] integerValue] &&
+            [focused isEqual:[path arrayByAddingObject:[opened[@"body"] substringFromIndex:5]]]) return nil;
+    } else if (AXBRecordOpenRow(place.window, path) == [opened[@"row"] integerValue] && [AXBRecordOpenColumn(place.window, path) isEqual:opened[@"column"]]) return nil;
+    if (opened[@"body"]) {
+        NSInteger row = 0, first = 0;
+        if (AXBRecordListRows(place.window, path, &row, &first)) scroll = @[@(first)];
+        body = AXBInternalFormChild(AXBInternalSubformContext(layer), opened[@"body"]);
+        // The fields stay in the row that was edited last, and show its texts, until another row is.
+        field = AXBInternalFormChild(body, [opened[@"body"] substringFromIndex:5]);
+        if (field && (field.hidden || !NSEqualRects(NSRectFromCGRect([layer convertRect:field.bounds fromLayer:field]), [opened[@"field"] rectValue]))) field = nil;
+    } else scroll = @[AXBRecordScrollTop(place.window, path) ?: @-1, AXBRecordScrollLeft(place.window, path) ?: @-1];
+    if (!body || (!opened[@"body"] && AXBDrawnBlank(body)) || ![scroll isEqual:opened[@"scroll"]] || [scroll containsObject:@-1]) return nil;
+    NSRect area = NSRectFromCGRect([body convertRect:NSRectToCGRect([cell[@"area"] rectValue]) fromLayer:layer]);
+    CGFloat height = NSHeight(body.bounds);
+    NSArray<NSString *> *texts = AXBDrawnTextWithThemedForLayer(body);
+    NSArray<NSValue *> *origins = AXBDrawnTextOriginsWithThemedForLayer(body);
+    if (texts.count != origins.count) return nil;
+    NSMutableArray<NSString *> *drawn = [NSMutableArray new];
+    for (NSUInteger i = 0; i < texts.count; i++) {
+        NSPoint at = origins[i].pointValue;
+        if (at.x >= NSMinX(area) - 1 && at.x < NSMaxX(area) && height - at.y >= NSMinY(area) - 1 && height - at.y <= NSMaxY(area) + 1 && Trimmed(texts[i]).length) [drawn addObject:Trimmed(texts[i])];
+    }
+    NSMutableDictionary *facts = [cell mutableCopy];
+    [facts removeObjectsForKeys:@[@"value", @"complete", @"drawn", @"field", @"undrawn"]];
+    NSString *text = field ? AXBDrawnBlank(field) ? @"" : Drawn(field) : [drawn componentsJoinedByString:@" "];
+    if (DrawsMarks(text)) facts[@"secure"] = @YES;
+    // 4D draws a list box whole. Of a list subform's column it draws only the rows that changed, so a
+    // text there counts only as proof that 4D took what was typed.
+    else if (!opened[@"body"] || field) facts[@"value"] = text;
+    else if (text.length) facts[@"taken"] = text;
     return IndexCurrent() ? facts : nil;
 }
 
@@ -983,15 +1121,6 @@ static NSArray<NSString *> *TickTexts;
 static NSArray<NSValue *> *TickOrigins;
 static CFRunLoopTimerRef Watch; // Runs only while a client observes the application.
 
-static CALayer *LayerAt(const AXBPlace &place, NSArray<NSString *> *path) {
-    CALayer *context = place.form, *layer = nil;
-    for (NSString *name in path) {
-        layer = context ? AXBInternalFormChild(context, name) : nil;
-        context = layer ? AXBInternalSubformContext(layer) : nil;
-    }
-    return layer;
-}
-
 static void WatchTicks(const AXBPlace &place, NSArray<NSString *> *path) {
     TickWindow = place.window.windowNumber; TickPath = path;
     CALayer *layer = LayerAt(place, path);
@@ -1050,7 +1179,12 @@ id AXBLightFocusedElement(void) {
 static AXBLightElement *LastFocus;
 static id LastValue;
 static BOOL FocusUnwanted;
+// Sees the keys and clicks that end an entry, only while the timer above runs.
+static id EntryMonitor;
+static NSUInteger ChecksDue; // More checks to make at once after one of them.
 static void StopWatching(void) {
+    if (EntryMonitor) [NSEvent removeMonitor:EntryMonitor];
+    EntryMonitor = nil; ChecksDue = 0;
     TickPath = nil; Ticks = nil; TickScroll = nil; TickTexts = nil; TickOrigins = nil;
     if (Watch) { CFRunLoopTimerInvalidate(Watch); CFRelease(Watch); Watch = NULL; }
     LastFocus = nil; LastValue = nil; FocusUnwanted = NO;
@@ -1100,7 +1234,9 @@ static void CheckFocus(void) {
     AXBLightElement *focus = AXBLightFocusedElement();
     if (focus != LastFocus) {
         // The field just left takes its final value before the client hears it was left.
-        [LastFocus refresh];
+        [LastFocus refreshNow];
+        // 4D draws a closed cell a moment after the focus leaves it: until then what it holds is not certain.
+        if (ChecksDue && LastFocus.opened && LastFocus.editorText.length && !LastFocus.secure && !LastFocus.facts[@"complete"]) return;
         LastFocus = focus;
         LastValue = focus.facts[@"value"];
         if (focus) FocusUnwanted = !Post(focus, NSAccessibilityFocusedUIElementChangedNotification);
@@ -1118,6 +1254,32 @@ static void CheckFocus(void) {
 // for the project that is open.
 static NSUInteger FailedChecks;
 static uint64_t Unwatchable;
+static void Check(void) {
+    @autoreleasepool {
+        if (Ran(^{ CheckFocus(); })) { FailedChecks = 0; return; }
+        LastFocus = nil; LastValue = nil; TickPath = nil;
+        if (++FailedChecks >= 3) { Unwatchable = AXBFormCatalogGeneration(); StopWatching(); }
+    }
+}
+
+// Tab, Return, Enter and a click can end an entry and move the focus, and a scanner or a fast typist
+// is done between two timed checks. So the focused element is checked just before 4D gets one of
+// them, while it still holds what was entered, and a few times right after. Which key it was is used
+// for nothing else, and no other key is looked at.
+static BOOL EndsEntry(NSEvent *event) {
+    return event.type != NSEventTypeKeyDown || event.keyCode == 48 || event.keyCode == 36 || event.keyCode == 76;
+}
+static void CheckSoon(NSTimeInterval delay) { if (Watch) CFRunLoopTimerSetNextFireDate(Watch, CFAbsoluteTimeGetCurrent() + delay); }
+static void WatchEntries(void) {
+    EntryMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event) {
+        // The next entry can begin before the checks after the last one are done.
+        BOOL ends = EndsEntry(event);
+        if (Watch && (ends || ChecksDue)) { ChecksDue = 0; Check(); }
+        if (Watch && ends) { ChecksDue = 3; CheckSoon(0); }
+        return event;
+    }];
+}
+
 static void StartWatching(void) {
     if (Watch || !Enabled || AXBActivationIsActive() || Unwatchable == AXBFormCatalogGeneration()) return;
     CFRunLoopRef main = CFRunLoopGetMain();
@@ -1128,16 +1290,15 @@ static void StartWatching(void) {
     FailedChecks = 0;
     Watch = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 0.1, 0.1, 0, 0, ^(CFRunLoopTimerRef timer) {
         (void)timer;
-        @autoreleasepool {
-            if (Ran(^{ CheckFocus(); })) { FailedChecks = 0; return; }
-            LastFocus = nil; LastValue = nil; TickPath = nil;
-            if (++FailedChecks >= 3) { Unwatchable = AXBFormCatalogGeneration(); StopWatching(); }
-        }
+        if (ChecksDue) ChecksDue--;
+        Check();
+        if (ChecksDue) CheckSoon(0.02);
     });
     CFRunLoopTimerSetTolerance(Watch, 0.02);
     // 4D's modal loops run in modes of their own.
     for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) CFRunLoopAddTimer(main, Watch, (CFStringRef)CFArrayGetValueAtIndex(modes, i));
     CFRelease(modes);
+    WatchEntries();
 }
 
 // MARK: The application's answers

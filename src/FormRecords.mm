@@ -65,6 +65,22 @@ static AXBRecord ObjectIn(uintptr_t form, NSString *name) {
 
 static const uint8_t SubformKind = 0x0b;
 
+// The name of the object of that handle in the form a list subform repeats for each record. That one
+// keeps its objects in itself, not in pages.
+static NSArray<NSString *> *InRow(uintptr_t sought, uintptr_t form, NSUInteger *visited) {
+    if (Pointer(form + 0xa8)) return nil;
+    for (uintptr_t handle = Pointer(form + 0x1e8); handle && (*visited)++ < 8192;) {
+        struct { uintptr_t next, object; uint8_t kind; uint8_t unused[23]; uintptr_t name; } record;
+        if (!Read(Pointer(handle), &record, sizeof record)) break;
+        if (handle == sought) {
+            NSString *name = Text(record.name);
+            return name ? @[name] : nil;
+        }
+        handle = record.next & 7 ? 0 : record.next;
+    }
+    return nil;
+}
+
 // Where the object of that handle is, on any page of a form or in its subforms.
 static NSArray<NSString *> *PathOf(uintptr_t sought, uintptr_t form, NSUInteger depth, NSUInteger *visited) {
     uintptr_t pages = Pointer(Pointer(form + 0xa8));
@@ -79,6 +95,7 @@ static NSArray<NSString *> *PathOf(uintptr_t sought, uintptr_t form, NSUInteger 
             if (!inner && record.kind == SubformKind && depth < 8 && !(record.object & 7)) {
                 uintptr_t shown = Pointer(record.object + 0x2a0);
                 if (shown) inner = PathOf(sought, shown, depth + 1, visited);
+                if (shown && !inner) inner = InRow(sought, shown, visited);
             }
             if (inner) {
                 NSString *name = Text(record.name);
@@ -219,4 +236,17 @@ NSNumber *AXBRecordHeaderHeight(NSWindow *window, NSArray<NSString *> *path) {
     double top = -1;
     // The rows start below the titles.
     return frame && Read(frame + 0x90, &top, sizeof top) && std::isfinite(top) && top >= 0 && top < 1000 ? @(top) : nil;
+}
+
+BOOL AXBRecordListRows(NSWindow *window, NSArray<NSString *> *path, NSInteger *row, NSInteger *first) {
+    NSNumber *enabled = nil;
+    AXBRecord record = NSThread.isMainThread ? Found(window, path, &enabled) : AXBRecord{0, 0};
+    uintptr_t form = record.object && record.kind == SubformKind ? Pointer(record.object + 0x2a0) : 0;
+    // Both count from 0. The row with the focus is held twice.
+    int32_t focused[2] = {-1, -2}, top = -1;
+    if (!form || !Read(form + 0xc, focused, sizeof focused) || !Read(form + 0xbc, &top, sizeof top)) return NO;
+    if (top < 0 || top > 100000000) return NO;
+    *row = focused[0] == focused[1] && focused[0] >= top && focused[0] - top <= 1000 ? focused[0] + 1 : 0;
+    *first = top + 1;
+    return YES;
 }
