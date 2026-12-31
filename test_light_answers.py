@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-CASES = ["reopen", "early", "load", "load-cpp", "watch", "held", "settable"]
+CASES = ["reopen", "early", "load", "load-cpp", "watch", "keys", "held", "settable"]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--case", action="append", choices=CASES)
 parser.add_argument("--arch", action="append", choices=["arm64", "x86_64"], help="default: this Mac's own")

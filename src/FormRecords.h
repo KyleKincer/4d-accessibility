@@ -29,3 +29,6 @@ NSNumber *AXBRecordHeaderHeight(NSWindow *window, NSArray<NSString *> *path);
 // The path of the object that has 4D's keyboard focus, through its subforms. It tells apart objects
 // of the same name in different subforms. Nil when none has it, or its record is not on the form.
 NSArray<NSString *> *AXBRecordFocusedPath(NSWindow *window);
+// The first row the list subform at the path shows, from 1, and the row that has the focus, 0 when
+// none has; NO when its record does not hold them.
+BOOL AXBRecordListRows(NSWindow *window, NSArray<NSString *> *path, NSInteger *row, NSInteger *first);
