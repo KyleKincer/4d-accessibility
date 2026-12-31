@@ -357,6 +357,10 @@ $allKeys:=New collection
 $compact:=False
 $first:=1
 $places:=$count
+If ($positional & ($count>100000))
+ // Every row has a key in the plugin, whose limit is shared by a window's lists.
+ return
+End if
 If ($positional & ($state.compactRows=True) & ($count>0))
  // The plugin takes rows keyed by their place as a count and one height. A row's own getters are
  // called for the rows on screen only. Hidden rows have no place.

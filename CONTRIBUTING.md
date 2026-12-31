@@ -245,6 +245,8 @@ For the independent AreaList supplementary Unicode crash, see the [bridge-free r
 
 For AreaList checkboxes, add `--controls` when preparing the AreaList fixture, then run `test_alp_controls_fixture.py --run` in interpreted and `--compiled` modes. Add `--voiceover` for spoken navigation and activation. The fixture keeps normal vendor initialization and entry/exit callbacks in the child forms; the root uses the same grid configuration as other AreaList forms.
 
+For AreaList areas without configuration, run `test_alp_cells.py --server "/Applications/4D/4D Server.app" --run --rows 120 3000 10000`. It compares the published cells with AreaList's own getters, and their positions with the cell AreaList finds under the mouse pointer, while the list is sorted, scrolled and edited and its rows and columns are hidden, moved and locked. It moves the mouse pointer. Add `--arch x86_64` for Rosetta.
+
 For text AreaList hides as a password, run `test_alp_password.py --server "/Applications/4D/4D Server.app" --run`. It builds its own fixture with a made-up word, on a form with no bridge code and on a configured one, interpreted and compiled. It reads every published element, the open editor, value notifications and row summaries. `--kit` runs it on a released kit.
 
 For AreaLists that show database fields, entity selections, collections or arrays the bridge cannot read, run `test_alp_sources.py --server "/Applications/4D/4D Server.app" --run`. It wakes the bridge on a form with no bridge code and checks that 4D shows no error, that the area is published and that the form keeps running. `--kind` and `--mode` choose one case, and `--kit` runs a released kit.

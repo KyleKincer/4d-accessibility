@@ -38,8 +38,8 @@ def startup(rows):
     return ("var $i; $window : Integer\nON ERR CALL(\"PwError\")\ncalcRows:=0\n"
             + "".join(f"ARRAY {kind}({name}; {5 if name == 'aPart' else rows})\n" for name, kind in ARRAYS.items())
             + f"""For ($i; 1; {rows})
- aCode{{$i}}:="C"+String($i; "00000")
- aItem{{$i}}:="Item "+String({rows}+1-$i; "00000")
+ aCode{{$i}}:="C"+String($i; "000000")
+ aItem{{$i}}:="Item "+String({rows}+1-$i; "000000")
  aCount{{$i}}:=$i%7
  aPrice{{$i}}:=$i*1.5
  aShip{{$i}}:=($i%3=0)
@@ -377,7 +377,7 @@ def run(project, compiled, rows, arch, report):
 
         # Off screen: the last row, read without moving the list.
         last = table.cell(1, rows - 1)
-        check(value(last) == "Item 00001" and last.read("AXIdentifier").endswith(f"/cell/{rows}/column.2"), "a row far off screen is read", value(last))
+        check(value(last) == "Item 000001" and last.read("AXIdentifier").endswith(f"/cell/{rows}/column.2"), "a row far off screen is read", value(last))
         far = table.cell(8, rows - 1)
         value(far)
         after = do()["vendor"]
@@ -400,14 +400,14 @@ def run(project, compiled, rows, arch, report):
         state, table, places = compare("three rows hidden", 'HideRows(True)', gone=(2, 5, 6))
         check([i["row"] for i in state["shown"]][:4] == [1, 3, 4, 7], "AreaList hid those rows", [i["row"] for i in state["shown"]])
         under_pointer("rows after hidden ones lie where AreaList finds them", state, table, places, [(1, 1), (3, 0)])
-        check(value(table.cell(0, rows - 4)) == f"C{rows:05d}", "the last row keeps its value after hidden ones", value(table.cell(0, rows - 4)))
+        check(value(table.cell(0, rows - 4)) == f"C{rows:06d}", "the last row keeps its value after hidden ones", value(table.cell(0, rows - 4)))
         compare("rows shown again", 'HideRows(False)')
 
         # A sort moves other rows under the same places.
         rank = lambda item, column: (int(item["values"][0][1:]) % 3 == 0) if column["number"] == SHIP else int(item["values"][0][1:]) % 3
         state, table, places = compare("sorted by Item", "AL_SetAreaLongProperty(Form.area; ALP_Area_SortList; 2)", plain=False, boxes=lambda i, k: int(rank(i, k)))
-        check(state["shown"][0]["values"][1] == "Item 00001", "AreaList sorted the rows", state["shown"][0])
-        check(value(table.cell(1, rows - 1)) == f"Item {rows:05d}", "a row read before the sort is read again", value(table.cell(1, rows - 1)))
+        check(state["shown"][0]["values"][1] == "Item 000001", "AreaList sorted the rows", state["shown"][0])
+        check(value(table.cell(1, rows - 1)) == f"Item {rows:06d}", "a row read before the sort is read again", value(table.cell(1, rows - 1)))
         compare("sorted back by Code", "AL_SetAreaLongProperty(Form.area; ALP_Area_SortList; 1)")
 
         state, table, places = compare("a row selected", "AL_SetAreaLongProperty(Form.area; ALP_Area_SelRow; 4)")

@@ -23,7 +23,7 @@ A form gets a bridge area from the installer (`--form` or `--all-forms`), or fro
 | Hierarchical lists | Items, depth, expansion and selection, automatically | Editing an item's text, drag and drop, extending a selection through accessibility, icons and styles |
 | Page subforms, repeated and nested | Automatic | |
 | Classic list subforms | Stored scalar fields of every row, selection and editing | Forms generated from JSON as the parent |
-| AreaList Pro | Configured grids: every row, text and checkbox editing | Characters outside the Basic Multilingual Plane (vendor defect), further cell types and layouts |
+| AreaList Pro | Without configuration, with the AreaList adapter installed: rows, columns, values, selection and the open editor. Configured grids add stable row keys and descriptions for custom columns | Characters outside the Basic Multilingual Plane (vendor defect), further cell types and layouts |
 | Web areas | The system engine beside 4D controls, in reading order | The embedded (Chromium) engine, complete reading order in other layouts |
 
 ## Forms without a bridge area
