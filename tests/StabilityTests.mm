@@ -452,13 +452,63 @@ static void RetryCase(void) {
 #endif
 }
 
+// A press on a cell must not depend on whether its value happens to be loaded: on an editable cell it
+// opens the editor, on any other it selects the row. Before the value is loaded, neither is certain.
+static void PressCase(void) {
+    method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(isActive)), imp_implementationWithBlock(^BOOL(id app) { (void)app; return YES; }));
+    NSWindow *window = Make(@"Cell press");
+    NSString *session = Open(window, 61);
+    NSDictionary *grid = @{@"generation": @"g", @"order": @1, @"rows": @[@"first", @"last"],
+        @"columns": @[@{@"id": @"name", @"label": @"Name", @"enabled": @YES, @"editable": @YES}, @{@"id": @"total", @"label": @"Total", @"enabled": @YES, @"editable": @NO}],
+        @"visible": @[], @"selected": @[], @"disabled": @[], @"unselectable": @[], @"uneditable": @[], @"actions": @{@"select": @YES, @"reveal": @YES, @"edit": @YES}};
+    NSDictionary *snapshot = Snapshot(@[@{@"id": @"items", @"role": @"table", @"label": @"Items", @"value": @"", @"visible": @YES, @"enabled": @YES,
+        @"frame": @[@10, @20, @300, @140], @"grid": grid}]);
+    Exchange(window, 61, session, @{@"snapshot": snapshot});
+    Until(^BOOL { return BridgeView(window.contentView).nodes.count > 0; });
+    AXBGridNode *table = (AXBGridNode *)BridgeView(window.contentView).nodes.firstObject;
+    Check([table isAccessibilityEnabled], "the list accepts actions");
+    id name = [table accessibilityCellForColumn:0 row:0], total = [table accessibilityCellForColumn:1 row:0], last = [table accessibilityCellForColumn:0 row:1];
+    SEL press = @selector(accessibilityPerformPress);
+    // A read-only column's cell selects its row, loaded or not.
+    Check([total isAccessibilitySelectorAllowed:press] && [total accessibilityPerformPress], "a read-only cell can be pressed before its value is loaded");
+    NSDictionary *action = Exchange(window, 61, session, @{@"snapshot": snapshot})[@"action"];
+    Check([action[@"operation"] isEqual:@"gridSelect"] && [action[@"value"] isEqual:@[@"first"]], "that press selects the row");
+    Exchange(window, 61, session, @{@"snapshot": snapshot, @"receipt": @{@"id": action[@"id"], @"status": @"completed", @"message": @"done"}});
+    // AppKit ignores a NO from the press and answers the client with success. Its own handling of a
+    // client's press turns this exception into the error the client gets.
+    for (id element in @[name, [name accessibilityChildren].firstObject]) {
+        Check([element isAccessibilitySelectorAllowed:press], "AppKit asks an editable column's cell to press before its value is loaded");
+        NSException *refusal;
+        @try { (void)[element accessibilityPerformPress]; } @catch (NSException *exception) { refusal = exception; }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        Check([refusal.name isEqual:NSAccessibilityException] && [refusal.userInfo[NSAccessibilityErrorCodeExceptionInfo] intValue] == kAXErrorFailure,
+              "that press is refused with an accessibility error");
+#pragma clang diagnostic pop
+    }
+    Check(!Exchange(window, 61, session, @{@"snapshot": snapshot})[@"action"], "the refused press runs nothing");
+    NSMutableArray *rows = [NSMutableArray new];
+    for (NSString *key in grid[@"rows"]) [rows addObject:@{@"id": key, @"cells": @[
+        @{@"column": @"name", @"value": key, @"enabled": @YES, @"editable": @([key isEqual:@"first"])},
+        @{@"column": @"total", @"value": @"1", @"enabled": @YES, @"editable": @NO}]}];
+    Exchange(window, 61, session, @{@"snapshot": snapshot, @"gridPages": @[@{@"node": @"items", @"generation": @"g", @"order": @1, @"row": @0, @"column": @0, @"rows": rows}]});
+    Check([name isAccessibilitySelectorAllowed:press] && [name accessibilityPerformPress], "an editable cell can be pressed once its value is loaded");
+    action = Exchange(window, 61, session, @{@"snapshot": snapshot})[@"action"];
+    Check([action[@"operation"] isEqual:@"gridEdit"] && [action[@"value"][@"row"] isEqual:@"first"], "that press opens its editor");
+    Exchange(window, 61, session, @{@"snapshot": snapshot, @"receipt": @{@"id": action[@"id"], @"status": @"completed", @"message": @"done"}});
+    Check([last accessibilityPerformPress], "a loaded cell that cannot be edited can be pressed");
+    action = Exchange(window, 61, session, @{@"snapshot": snapshot})[@"action"];
+    Check([action[@"operation"] isEqual:@"gridSelect"] && [action[@"value"] isEqual:@[@"last"]], "that press selects its row");
+    [window close]; Pump();
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSString *name = argc > 1 ? @(argv[1]) : @"";
         NSDictionary<NSString *, dispatch_block_t> *cases = @{
             @"draws": ^{ DrawsCase(); }, @"layouts": ^{ LayoutsCase(); }, @"request": ^{ RequestCase(); }, @"settable": ^{ SettableCase(); },
             @"archive": ^{ ArchiveCase(); }, @"exception": ^{ ExceptionCase(); }, @"names": ^{ NamesCase(); }, @"reopen": ^{ ReopenCase(); },
-            @"redraws": ^{ RedrawsCase(); }, @"grid": ^{ GridCase(); }, @"modal": ^{ ModalCase(); }, @"retry": ^{ RetryCase(); }, @"gone": ^{ GoneCase(); }, @"pending": ^{ PendingCase(); }, @"replaced": ^{ ReplacedCase(); }, @"project": ^{ ProjectCase(); }};
+            @"redraws": ^{ RedrawsCase(); }, @"grid": ^{ GridCase(); }, @"press": ^{ PressCase(); }, @"modal": ^{ ModalCase(); }, @"retry": ^{ RetryCase(); }, @"gone": ^{ GoneCase(); }, @"pending": ^{ PendingCase(); }, @"replaced": ^{ ReplacedCase(); }, @"project": ^{ ProjectCase(); }};
         if (!cases[name]) Fail("usage: StabilityTests CASE");
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;

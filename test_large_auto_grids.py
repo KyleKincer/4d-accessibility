@@ -4,7 +4,8 @@
 The form has two list boxes no application code describes: a collection of 2,000 rows whose
 selection 4D keeps in Form.picked, and an array list box of 1,500 rows with its own selection
 array. Through external AX, as an assistive client, the test checks each exposes every row as
-a table row, reads an off-screen cell, selects rows from AX and through AXPress, reveals an
+a table row, reads an off-screen cell, selects rows from AX and by pressing a cell of a column
+that is not enterable, opens a cell of one that is, reveals an
 off-screen row, follows a sort in place, and follows rows hidden through the row control array.
 It times each step: an action that worked but took seconds is a failure too.
 
@@ -26,6 +27,7 @@ from fixture_desktop import activate_fixture, wait_for_start
 
 COLLECTION_ROWS, ARRAY_ROWS = 2000, 1500
 LIMIT_SECONDS = 2
+FAILURE = -25200  # kAXErrorFailure
 
 STARTUP = """var $data : Object
 var $window; $i : Integer
@@ -75,7 +77,7 @@ def grids_form():
                              for c in ("name", "amount")]},
         "ItemsList": {"type": "listbox", "listboxType": "array", "dataSource": "ItemsSelection", "selectionMode": "single",
                   "left": 450, "top": 10, "width": 420, "height": 300, "scrollbarVertical": "visible",
-                  "columns": [{"name": "ItemColumn", "dataSource": "Items", "width": 200, "header": {"name": "ItemsHeader", "text": "Item"}},
+                  "columns": [{"name": "ItemColumn", "dataSource": "Items", "width": 200, "enterable": False, "header": {"name": "ItemsHeader", "text": "Item"}},
                               {"name": "CountColumn", "dataSource": "Counts", "width": 190, "header": {"name": "CountsHeader", "text": "Count"}}]},
         "Sort": {"type": "button", "text": "Sort", "method": "GridSort", "events": ["onClick"], "left": 10, "top": 330, "width": 100, "height": 28},
         "Hide": {"type": "button", "text": "Hide", "method": "GridHide", "events": ["onClick"], "left": 120, "top": 330, "width": 100, "height": 28},
@@ -183,7 +185,21 @@ def main():
 
         # Revealing and pressing act only while 4D is the active application, as for a person.
         activate_fixture(process, project, "AXB grids")
-        # Actions are refused while 4D is not yet the key application: wait until the cell offers one.
+        # A reveal is refused while another action is under way, and the client is not told: wait for the
+        # receipt of the press above. Actions are also refused while 4D is not yet the key application:
+        # wait until the cell offers one.
+        def settled():
+            pending = [window]
+            while pending:
+                element = pending.pop()
+                if element.read("AXHelp") in ("Action queued", "Waiting for the application to complete the action"):
+                    return False
+                if element.read("AXRole") != "AXTable":
+                    pending.extend(measure_cost.children(element))
+            return True
+
+        _, seconds = timed(lambda: None, settled)
+        check(seconds is not None, "the press on the array cell is confirmed", seconds)
         far = rows.cell(0, 1949)
         far_content = (far.read("AXChildren") or [far])[0]
         timed(lambda: None, lambda: "AXPress" in far_content.actions(), timeout=5)
@@ -199,6 +215,24 @@ def main():
         button = measure_cost.find_role(window, "AXButton", title="Hide")
         _, seconds = timed(lambda: button.press(), lambda: items.count("AXRows") == ARRAY_ROWS - 10 and text(items, 0, 0) == "Item 11")
         check(seconds is not None, "rows hidden through the control array leave the grid", seconds)
+
+        # The Count column is enterable, as columns are by default: a press opens the cell's editor
+        # instead of selecting its row. Pressed as soon as the client has the cell, its value may not be
+        # loaded: the client then gets an error, never success for a press that did nothing.
+        activate_fixture(process, project, "AXB grids")
+        cell, codes = items.cell(1, 700), []
+
+        def press():
+            codes.append(cell.press())
+            return codes[-1] == 0
+
+        _, seconds = timed(lambda: None, press)
+        check(seconds is not None and set(codes[:-1]) <= {FAILURE}, "AXPress on an enterable cell returns an error until its value is loaded, then success", seconds)
+        print(f"  codes: {codes}", flush=True)
+        results["pressCodes"] = codes
+        check(codes[0] == FAILURE, "the first press came before the value and was refused with kAXErrorFailure")
+        _, seconds = timed(lambda: None, lambda: cell.read("AXFocused") is True)
+        check(seconds is not None, "the press that returned success opened the cell's editor", seconds)
 
         samples = []
         for _ in range(30):
