@@ -1,6 +1,4 @@
-# 0.45.0, scans into table cells are heard whole, AreaList Pro fixes, and passwords stay hidden
-
-> **DRAFT, #39 GOES HERE.** Not merged yet: AreaList Pro areas without a grid configuration. When it is, write its section, decide the title above, and check every line marked `(#39)` below. Remove this box and those marks before tagging.
+# 0.45.0, scans into table cells are heard whole, every AreaList Pro area is in the tree, and passwords stay hidden
 
 **Fast typing and barcode scans are no longer missed**
 
@@ -24,6 +22,14 @@
 
 - An object or list column whose form definition has the `%password` font is now a secure text field with no value. 4D itself hides the text of a list column only when code sets that font, so what a tool gets here is less than what the screen shows. To let tools read such a column, use another font in the form.
 
+**Every AreaList Pro area is in the accessibility tree, without configuration**
+
+- An area without a grid configuration had cells only up to 2,000 rows. A longer one was missing, and so was one whose layout the adapter does not support. Now lists of up to 100,000 rows have their rows, columns, values as shown, checkbox states, selection and open editor.
+- A layout whose cells cannot be told apart surely, such as a transposed or hierarchical area, is one table with its name.
+- Reading an area runs none of your methods, scrolls nothing and selects nothing.
+- Cells are now in the right place when an area scrolls sideways by whole columns, AreaList's compatibility setting. In an interpreted project, reading a calculated column that AreaList had not drawn yet no longer opens the 4D debugger.
+- Without configured keys, a row's key is its place in the list, not its record. Configure keys where a client has to find the same record again. [AreaList grids](skills/4d-accessibility/references/AREALIST-GRIDS.md); [cell acceptance](test_alp_cells.py).
+
 **A form with an AreaList of database fields no longer opens a Runtime Error window**
 
 - With 0.42.1 to 0.44.1, 4D opened this window when VoiceOver, or another accessibility client, read a form that has an AreaList showing database fields:
@@ -33,8 +39,10 @@
 
   It happens on forms with no bridge code, and an `ON ERR CALL` handler does not catch it. While the window is open the form's timer stops.
 - If you see it before you upgrade, press **Abort**. The window closes and the form runs on, but its fields may be missing for accessibility clients until it is opened again. **Continue** brings the error back.
-- `(#39)` An AreaList that shows database fields, an entity selection or a collection is now one table with its name and no rows. Entity selections and collections raised no error before, but were missing.
-- [AreaList source acceptance](test_alp_sources.py).
+- With 0.42.1 to 0.44.1 the window opened for lists of up to 2,000 records. A longer list raised no error, but was missing.
+- An AreaList of database fields now has its rows and columns, and the values of the records on screen. Other rows say "Not read: this row is not on screen", because reading them would load records. Its cells are read only.
+- An AreaList that shows an entity selection or a collection is now one table with its name and no rows. These raised no error before, but were missing.
+- [AreaList source acceptance](test_alp_sources.py); [field list acceptance](test_alp_fields.py).
 
 **Text that AreaList Pro hides as a password is no longer published**
 
@@ -46,7 +54,11 @@
 
 **Limits**
 
-- `(#39)` While the bridge is dormant, an AreaList Pro area is still named as a whole. Its cells, and scans into them, are not reported.
+- While the bridge is dormant, an AreaList Pro area is still named as a whole. Its cells, and scans into them, are not reported.
+- After a sort or a new selection, a list can be read as it was up to 1.2 seconds ago. In that time a row of more than eight columns can have its first eight values from one record and the rest from another. AreaList Pro areas and list boxes in 0.44.1 do the same.
+- An action on a row read before the change selects whatever is in that place now, and reports success, as in 0.44.1. Read the row again first.
+- In an AreaList of over 2,000 rows with hidden rows or rows of several heights, the places of rows off screen are estimates. Rows on screen are exact.
+- A calculated AreaList column has no value for a row AreaList has not drawn.
 - Other text changes are still checked ten times a second. A value that code puts in a field and replaces sooner than that can be missed.
 - After a watching tool quits, the timed check, and now the key check with it, runs until the focus and a value next change.
 - Fast entry was tested on 4D 20.8 only, and not with VoiceOver.
