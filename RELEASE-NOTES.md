@@ -1,3 +1,27 @@
+# 0.44.2, no error window on AreaList Pro lists of database fields, and passwords in AreaList cells stay hidden
+
+This release changes only the AreaList Pro adapter and the grid model behind it. Without AreaList Pro, nothing here affects you.
+
+**A form with an AreaList of database fields no longer opens a Runtime Error window**
+
+- With 0.42.1 to 0.44.1, 4D opened this window when VoiceOver, or another accessibility client, read a form that has an AreaList showing database fields:
+
+  > Error when executing the method "AXB_ALPGrid" at line number 244
+  > An array was expected or the type of the array was not appropriate.
+
+  It happens on forms with no bridge code, and an `ON ERR CALL` handler does not catch it. While the window is open the form's timer stops.
+- If you see it before you upgrade, press **Abort**. The window closes and the form runs on, but its fields may be missing for accessibility clients until it is opened again. **Continue** brings the error back.
+- An AreaList that shows database fields, an entity selection or a collection is now one table with its name and no rows. Entity selections and collections raised no error before, but were missing.
+- [AreaList source acceptance](test_alp_sources.py).
+
+**Text that AreaList Pro hides as a password is no longer published**
+
+- With 0.42.1 to 0.44.1, opening a cell for typing published its real text to accessibility clients when the password format `•` was set on the column, or as the area's default for the column's type. That covers the value, the selected text, the character count and the value-change notifications. Closed cells gave the length of the text. This happened while the bridge was active, on forms with and without a grid configuration. Light answers never held the text.
+- Those cells are now empty, open or closed, and a cell in an editable column is a secure text field. Row summaries leave the text out.
+- A cell whose format cannot be read is withheld. So is a cell whose own format replaces its column's password format, though AreaList shows that one.
+- A grid whose row keys come from a password column is now disabled, and its label says why: each row's identifier holds its key. Use another column for the keys.
+- [Password acceptance](test_alp_password.py).
+
 # 0.44.1, a press on a list cell no longer depends on timing, and one session for each form
 
 **A press on a cell in an editable column always opens its editor**
