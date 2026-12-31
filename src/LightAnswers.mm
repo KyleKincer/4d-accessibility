@@ -41,6 +41,7 @@ static std::vector<AXBIndexEntry> Index; // Sorted by name.
 static NSArray<NSString *> *IndexKeys;
 static NSCache<NSString *, NSDictionary *> *Definitions;
 static NSMutableDictionary<NSString *, NSDictionary *> *Matches; // By the names a form draws.
+static NSMutableDictionary<NSString *, id> *RowForms; // By the form's name and the columns drawn.
 
 static uint64_t NameHash(NSString *name) {
     uint64_t hash = 0xcbf29ce484222325ULL;
@@ -73,7 +74,7 @@ static std::shared_ptr<AXBIndex> BuildIndex(void) {
 
 static void DropIndex(void) {
     IndexOf = 0;
-    Index = {}; IndexKeys = nil; Definitions = nil; Matches = nil;
+    Index = {}; IndexKeys = nil; Definitions = nil; Matches = nil; RowForms = nil;
 }
 
 // Keeps what a load read, unless the project it was read for has closed since. Reading takes the
@@ -113,7 +114,8 @@ static NSDictionary *FormNamed(NSString *key) {
     if (!definition) return nil;
     NSDictionary *options = [definition[@"axb"] isKindOfClass:NSDictionary.class] ? definition[@"axb"] : nil;
     NSString *stored = [options[@"automationKey"] isKindOfClass:NSString.class] && [options[@"automationKey"] length] ? options[@"automationKey"] : nil;
-    form = @{@"name": stored ?: key.lastPathComponent, @"objects": AXBGenericFormsObjects(definition)};
+    form = @{@"name": stored ?: key.lastPathComponent, @"objects": AXBGenericFormsObjects(definition),
+             @"header": [definition[@"markerHeader"] isKindOfClass:NSNumber.class] ? definition[@"markerHeader"] : @0};
     [Definitions setObject:form forKey:key];
     return form;
 }
@@ -361,7 +363,8 @@ static NSString *Trimmed(NSString *text) { return [text stringByTrimmingCharacte
         NSString *shown = self.part ? facts[@"value"] ?: facts[@"taken"] : facts[@"drawn"], *typed = Trimmed(self.editorText);
         BOOL whole = [shown isKindOfClass:NSString.class] && typed.length && [typed isEqual:shown];
         BOOL same = (whole || (self.editorDrawn && [self.editorDrawn isEqual:facts[@"drawn"]])) && NSProcessInfo.processInfo.systemUptime - self.editorAt < 2;
-        if (same) { kept[@"value"] = self.editorText; kept[@"complete"] = kept[@"field"] = @YES; }
+        // Only an open cell says that its value is whole.
+        if (same) { kept[@"value"] = self.editorText; if (!self.opened) kept[@"complete"] = @YES; }
         // 4D can still be about to draw a cell that has just closed.
         else if (!self.opened) self.editorText = self.editorDrawn = nil;
     }
@@ -637,7 +640,9 @@ static NSDictionary *CellAt(CALayer *layer, NSDictionary *info, CGPoint point, N
     if (known) sized[@"placed"] = known;
     NSDictionary *model = AXBGenericFormsListbox(layer, sized);
     NSArray<NSDictionary *> *columns = model[@"columns"], *rows = MergedRows(model[@"rows"]);
-    if (!rows.count && !open) return nil; // The first cell opened in a blank list is certain without them.
+    // A list of blank rows draws none: its titles and its open cell are certain without them.
+    BOOL titled = recorded && band > 0 && point.y >= NSMaxY(object) - band;
+    if (!rows.count && !open && !titled) return nil;
     if (!known) known = DefinedColumns(columns, defined, NSMaxX(object));
     if (!known.count || known.count > columns.count) return nil;
     NSUInteger column = NSNotFound;
@@ -759,18 +764,38 @@ static NSDictionary *RowForm(CALayer *context, NSDictionary *info) {
     if (!name.length) return nil;
     if ([info[@"table"] isKindOfClass:NSNumber.class]) return FormNamed([NSString stringWithFormat:@"TableForms/%ld/%@", (long)[info[@"table"] integerValue], name]);
     // The definition names the table: only the one form that has every column drawn.
-    NSDictionary *found = nil;
-    for (NSString *key in IndexKeys) {
-        if (![key hasPrefix:@"TableForms/"] || ![key.lastPathComponent isEqual:name]) continue;
-        NSDictionary *form = FormNamed(key);
-        BOOL all = form != nil;
-        for (CALayer *layer in context.sublayers)
-            if ([layer.name hasPrefix:@"body_"] && !form[@"objects"][[layer.name substringFromIndex:5]]) all = NO;
-        if (!all) continue;
-        if (found) return nil;
-        found = form;
+    NSMutableArray<NSString *> *drawn = [NSMutableArray new];
+    for (CALayer *layer in context.sublayers) if ([layer.name hasPrefix:@"body_"]) [drawn addObject:[layer.name substringFromIndex:5]];
+    NSString *signature = [NSString stringWithFormat:@"%@\n%@", name, [drawn componentsJoinedByString:@"\n"]];
+    id known = RowForms[signature];
+    if (!known) {
+        NSUInteger count = 0;
+        for (NSString *key in IndexKeys) {
+            if (![key hasPrefix:@"TableForms/"] || ![key.lastPathComponent isEqual:name]) continue;
+            NSDictionary *form = FormNamed(key);
+            BOOL all = form != nil;
+            for (NSString *column in drawn) all = all && form[@"objects"][column];
+            if (all && !count++) known = form;
+        }
+        if (count != 1) known = NSNull.null;
+        if (!RowForms || RowForms.count > 64) RowForms = [NSMutableDictionary new];
+        RowForms[signature] = known;
     }
-    return found;
+    return known == NSNull.null ? nil : known;
+}
+
+// The title above a column of a list subform, as the bridge finds it: the one text in its form's
+// header that starts where the column does.
+static NSString *RowTitle(NSDictionary *form, NSDictionary *item) {
+    NSString *title = nil;
+    for (NSDictionary *info in [form[@"objects"] allValues]) {
+        if (![info[@"type"] isEqual:@"text"] || [info[@"top"] doubleValue] < 0 || [info[@"top"] doubleValue] + [info[@"height"] doubleValue] > [form[@"header"] doubleValue]) continue;
+        NSString *text = AXBGenericFormsPlain(info[@"text"]);
+        if (!text || fabs([info[@"left"] doubleValue] - [item[@"left"] doubleValue]) > 4) continue;
+        if (title) return nil;
+        title = text;
+    }
+    return title;
 }
 
 // The cell of a list subform that is open for typing. 4D draws a column's records into one layer, and
@@ -782,15 +807,18 @@ static NSDictionary *OpenListCell(const AXBPlace &place, CALayer *layer, NSDicti
     if (focused.count != path.count + 1 || ![[focused subarrayWithRange:NSMakeRange(0, path.count)] isEqual:path] || !AXBRecordListRows(place.window, path, &row, &first) || !row) return nil;
     CALayer *inner = AXBInternalSubformContext(layer), *body = AXBInternalFormChild(inner, [@"body_" stringByAppendingString:focused.lastObject]);
     CALayer *field = AXBInternalFormChild(body, focused.lastObject);
-    NSDictionary *item = field && !field.hidden ? RowForm(inner, info)[@"objects"][focused.lastObject] : nil;
+    NSDictionary *form = field && !field.hidden ? RowForm(inner, info) : nil, *item = form[@"objects"][focused.lastObject];
     if (![@[@"input", @"combo"] containsObject:item[@"type"] ?: @""]) return nil;
     NSRect area = NSRectFromCGRect([layer convertRect:NSRectToCGRect(ObjectRect(field, item)) fromLayer:field]);
     NSString *drawn = AXBDrawnBlank(field) ? @"" : Drawn(field);
-    NSMutableDictionary *cell = [@{@"identifier": AXBIdentifierAppend(table, @[@"visible", [NSString stringWithFormat:@"%ld", (long)(row - first + 1)], item[@"automationKey"] ?: focused.lastObject]),
-                                   @"role": NSAccessibilityCellRole, @"area": [NSValue valueWithRect:area], @"at": [NSValue valueWithPoint:NSMakePoint(NSMidX(area), NSMidY(area))],
-                                   @"index": @(row - 1), @"opened": @{@"row": @(row), @"scroll": @[@(first)], @"body": body.name,
-                                                                                                                    @"field": [NSValue valueWithRect:NSRectFromCGRect([layer convertRect:field.bounds fromLayer:field])]}} mutableCopy];
-    if (NamesPassword(item, focused.lastObject) || DrawsMarks(drawn)) { cell[@"secure"] = @YES; return cell; }
+    NSString *identifier = AXBIdentifierAppend(table, @[@"visible", [NSString stringWithFormat:@"%ld", (long)(row - first + 1)], item[@"automationKey"] ?: focused.lastObject]);
+    NSValue *held = [NSValue valueWithRect:NSRectFromCGRect([layer convertRect:field.bounds fromLayer:field])];
+    NSMutableDictionary *cell = [@{@"identifier": identifier, @"role": NSAccessibilityCellRole, @"area": [NSValue valueWithRect:area],
+                                   @"at": [NSValue valueWithPoint:NSMakePoint(NSMidX(area), NSMidY(area))], @"index": @(row - 1),
+                                   @"opened": @{@"row": @(row), @"scroll": @[@(first)], @"body": body.name, @"field": held}} mutableCopy];
+    NSString *title = AXBGenericFormsPlain(item[@"label"]) ?: RowTitle(form, item);
+    if (title) cell[@"label"] = title;
+    if (NamesPassword(item, focused.lastObject) || NamesPassword(@{}, title) || DrawsMarks(drawn)) { cell[@"secure"] = @YES; return cell; }
     NSString *placeholder = AXBGenericFormsPlain(item[@"placeholder"]), *undrawn = nil, *whole = EditorText(place.window, drawn, placeholder, &undrawn);
     cell[@"field"] = @YES; cell[@"drawn"] = drawn;
     if (undrawn) cell[@"undrawn"] = undrawn;
@@ -871,7 +899,7 @@ static NSDictionary *Describe(const AXBPlace &place, CALayer *context, NSDiction
         label = stored ?: help;
     } else if (NSDictionary *cell = focused && [type isEqual:@"subform"] && info[@"listForm"] ? OpenListCell(place, layer, info, path, identifier) : nil) {
         [facts removeObjectForKey:@"help"]; [facts addEntriesFromDictionary:cell];
-        facts[@"part"] = @YES; area = [cell[@"area"] rectValue];
+        facts[@"part"] = @YES; label = cell[@"label"]; area = [cell[@"area"] rectValue];
     } else {
         // AreaList Pro areas and list subforms are tables 4D or a plugin draws whole.
         BOOL table = ([type isEqual:@"subform"] && info[@"listForm"]) || [info[@"pluginAreaKind"] isEqual:@"%AreaListPro"];
@@ -1236,7 +1264,7 @@ static void CheckFocus(void) {
         // The field just left takes its final value before the client hears it was left.
         [LastFocus refreshNow];
         // 4D draws a closed cell a moment after the focus leaves it: until then what it holds is not certain.
-        if (ChecksDue && LastFocus.opened && LastFocus.editorText.length && !LastFocus.secure && !LastFocus.facts[@"complete"]) return;
+        if (ChecksDue && LastFocus.opened && LastFocus.editorText.length && !LastFocus.secure && ![LastFocus.facts[@"value"] isEqual:LastFocus.editorText]) return;
         LastFocus = focus;
         LastValue = focus.facts[@"value"];
         if (focus) FocusUnwanted = !Post(focus, NSAccessibilityFocusedUIElementChangedNotification);
@@ -1265,7 +1293,7 @@ static void Check(void) {
 // Tab, Return, Enter and a click can end an entry and move the focus, and a scanner or a fast typist
 // is done between two timed checks. So the focused element is checked just before 4D gets one of
 // them, while it still holds what was entered, and a few times right after. Which key it was is used
-// for nothing else, and no other key is looked at.
+// for nothing else, nothing about a key is kept, and other keys change nothing.
 static BOOL EndsEntry(NSEvent *event) {
     return event.type != NSEventTypeKeyDown || event.keyCode == 48 || event.keyCode == 36 || event.keyCode == 76;
 }

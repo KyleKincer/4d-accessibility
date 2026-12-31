@@ -186,6 +186,7 @@ def held(stored, place):
 
 
 def named(identifier):
+    """The place an identifier names: an ordinary field, or a list's row and column."""
     parts = identifier.split("/")
     if len(parts) > 2 and parts[2].startswith("Field"):
         return ("Field", int(parts[2][5:]))

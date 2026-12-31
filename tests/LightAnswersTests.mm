@@ -23,11 +23,12 @@ static void Until(BOOL (^ready)(void), NSTimeInterval seconds = 5) {
 
 // A form object's layer that raises when the bridge reads its name.
 static BOOL Raising;
-static NSUInteger Raised;
+static NSUInteger Raised, Reads;
 @interface RaisingLayer : CALayer
 @end
 @implementation RaisingLayer
 - (NSString *)name {
+    Reads++;
     if (Raising) { Raised++; [NSException raise:NSInternalInconsistencyException format:@"synthetic"]; }
     return super.name;
 }
@@ -148,6 +149,30 @@ static void WatchCase(void) {
     Check(Raised <= 3, "and are not started again in this project");
     Check([[AXBLightFocusedElement() accessibilityIdentifier] isEqual:@"axb/message/ok"], "a question is still answered");
 }
+// How often the form is read while one key is handed to the application, before any timer can fire.
+static NSUInteger ReadsFor(unsigned short code, NSString *text) {
+    NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:Shown.windowNumber
+                                     context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code];
+    NSUInteger before = Reads;
+    [NSApp sendEvent:key];
+    return Reads - before;
+}
+// The keys that end an entry are checked at once, only while a client observes, and no others are.
+static void KeysCase(void) {
+    Form(@[@[@"main", @200, @"Delete it?"], @[@"ok", @100, @"Delete"]]);
+    method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(keyWindow)), imp_implementationWithBlock(^NSWindow *(id app) { (void)app; return Shown; }));
+    Open(Project(@"Alpha")); Pump();
+    Check(ReadsFor(48, @"\t") == 0 && ReadsFor(36, @"\r") == 0, "without an observer no key is acted on");
+    (void)[NSApp accessibilitySupportsNotifications]; Pump(0.3);
+    Check(ReadsFor(0, @"a") == 0, "with one, an ordinary key is not");
+    for (NSArray *key in @[@[@48, @"\t"], @[@36, @"\r"], @[@76, @"\x03"]]) {
+        Check(ReadsFor([key[0] unsignedShortValue], key[1]) > 0, "Tab, Return and Enter are");
+        Pump(0.3); // The checks right after it are done.
+        Check(ReadsFor(0, @"a") == 0, "and the next entry's keys are not");
+    }
+    Close(); Pump();
+    Check(ReadsFor(48, @"\t") == 0, "nor is any after the answers are turned off");
+}
 static void HeldCase(void) {
     Buttons();
     Open(Project(@"Alpha")); Pump();
@@ -190,7 +215,7 @@ int main(int argc, const char *argv[]) {
             @"reopen": ^{ ReopenCase(); }, @"early": ^{ EarlyCase(); },
             @"load": ^{ LoadCase(^{ [NSException raise:NSInvalidArgumentException format:@"synthetic"]; }); },
             @"load-cpp": ^{ LoadCase(^{ throw std::length_error("synthetic"); }); },
-            @"watch": ^{ WatchCase(); }, @"held": ^{ HeldCase(); }, @"settable": ^{ SettableCase(); }};
+            @"watch": ^{ WatchCase(); }, @"keys": ^{ KeysCase(); }, @"held": ^{ HeldCase(); }, @"settable": ^{ SettableCase(); }};
         if (!cases[name]) Fail("usage: LightAnswersTests CASE");
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;

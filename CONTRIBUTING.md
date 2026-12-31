@@ -172,6 +172,14 @@ python3 test_server_list_fixture.py --server /path/to/4D\ Server.app --run --com
 
 `test_selection_pixels.py --server /path/to/4D\ Server.app --run` separately prepares bridge-free and integrated compiled forms and compares every window pixel. It requires Pillow and the desktop application at `/Applications/4D/4D.app`. It replaces the disposable selection fixture, so archive earlier reports first. Add `--named` for the named-selection baseline; neither comparison uses masks or tolerance.
 
+For text entered as fast as a barcode scanner sends it, in each kind of list box, a list subform and ordinary fields, while a client observes the dormant bridge:
+
+```sh
+python3 test_fast_entry_fixture.py --server /path/to/4D\ Server.app
+```
+
+Every value has to be given for the very cell it was typed in, before the client hears that the focus moved on. Add `--intel` for Rosetta, and `--plugin` with another build of the plugin to compare the two.
+
 For native array identities, prepare with `prepare_grid_fixture.py --key-type integer` or `--key-type longint`, plus `--row-states --described`. Run `test_grid_fixture.py --run` and then `--compiled` to exercise both desktop modes. Keep the required `--server` argument when preparing.
 
 For a slow selection controller and an offscreen row, prepare with `--slow-distant-selection`. Run `test_grid_fixture.py --run` and `--run --compiled`. The controller deliberately takes 150 ticks. The checks require the selected row to become visible, exactly one controller call and preservation of a later application rejection. `--slow-visible-selection` separately checks a slow scope callback for a row already in view.
