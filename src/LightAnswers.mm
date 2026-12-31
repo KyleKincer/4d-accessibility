@@ -338,7 +338,9 @@ static NSString *Trimmed(NSString *text) { return [text stringByTrimmingCharacte
         // Another cell is there now, as after a scroll: what this one holds is no longer known.
         NSMutableDictionary *kept = [self.facts mutableCopy];
         [kept removeObjectsForKeys:@[@"value", @"complete"]];
-        self.facts = kept; self.editorText = self.editorDrawn = nil;
+        self.facts = kept;
+        // A cell that has just closed can be asked before 4D draws it. What was entered is kept for then.
+        if (!self.opened) self.editorText = self.editorDrawn = nil;
     }
 }
 - (void)adopt:(NSDictionary *)facts {
@@ -1231,9 +1233,10 @@ static BOOL FocusUnwanted;
 // Sees the keys and clicks that end an entry, only while the timer above runs.
 static id EntryMonitor;
 static NSUInteger ChecksDue; // More checks to make at once after one of them.
+static NSUInteger WaitsLeft; // How many of those may still wait for 4D to draw a cell that has just closed.
 static void StopWatching(void) {
     if (EntryMonitor) [NSEvent removeMonitor:EntryMonitor];
-    EntryMonitor = nil; ChecksDue = 0;
+    EntryMonitor = nil; ChecksDue = WaitsLeft = 0;
     TickPath = nil; Ticks = nil; TickScroll = nil; TickTexts = nil; TickOrigins = nil;
     if (Watch) { CFRunLoopTimerInvalidate(Watch); CFRelease(Watch); Watch = NULL; }
     LastFocus = nil; LastValue = nil; FocusUnwanted = NO;
@@ -1285,7 +1288,12 @@ static void CheckFocus(void) {
         // The field just left takes its final value before the client hears it was left.
         [LastFocus refreshNow];
         // 4D draws a closed cell a moment after the focus leaves it: until then what it holds is not certain.
-        if (ChecksDue && LastFocus.opened && LastFocus.editorText.length && !LastFocus.secure && ![LastFocus.facts[@"value"] isEqual:LastFocus.editorText]) return;
+        // The client hears of both a little later then, in order.
+        if (WaitsLeft && LastFocus.opened && LastFocus.editorText.length && !LastFocus.secure && ![LastFocus.facts[@"value"] isEqual:LastFocus.editorText]) {
+            WaitsLeft--;
+            ChecksDue = MAX(ChecksDue, 1u);
+            return;
+        }
         LastFocus = focus;
         LastValue = focus.facts[@"value"];
         if (focus) FocusUnwanted = !Post(focus, NSAccessibilityFocusedUIElementChangedNotification);
@@ -1313,7 +1321,8 @@ static void Check(void) {
 
 // Tab, Return, Enter and a click can end an entry and move the focus, and a scanner or a fast typist
 // is done between two timed checks. So the focused element is checked just before 4D gets one of
-// them, while it still holds what was entered, and a few times right after. Which key it was is used
+// them, while it still holds what was entered, and a few times right after: more often only while 4D
+// has not drawn the cell that closed. Which key it was is used
 // for nothing else, nothing about a key is kept, and other keys change nothing.
 static BOOL EndsEntry(NSEvent *event) {
     return event.type != NSEventTypeKeyDown || event.keyCode == 48 || event.keyCode == 36 || event.keyCode == 76;
@@ -1321,10 +1330,12 @@ static BOOL EndsEntry(NSEvent *event) {
 static void CheckSoon(NSTimeInterval delay) { if (Watch) CFRunLoopTimerSetNextFireDate(Watch, CFAbsoluteTimeGetCurrent() + delay); }
 static void WatchEntries(void) {
     EntryMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event) {
-        // The next entry can begin before the checks after the last one are done.
+        // The next entry can begin before the checks after the last one are done. The client has to
+        // hear of that one before this one ends.
         BOOL ends = EndsEntry(event);
-        if (Watch && (ends || ChecksDue)) { ChecksDue = 0; Check(); }
-        if (Watch && ends) { ChecksDue = 3; CheckSoon(0); }
+        if (ends) ChecksDue = WaitsLeft = 0;
+        if (Watch && (ends || ChecksDue)) Check();
+        if (Watch && ends) { ChecksDue = 3; WaitsLeft = 8; CheckSoon(0); }
         return event;
     }];
 }
@@ -1342,6 +1353,7 @@ static void StartWatching(void) {
         if (ChecksDue) ChecksDue--;
         Check();
         if (ChecksDue) CheckSoon(0.02);
+        else WaitsLeft = 0;
     });
     CFRunLoopTimerSetTolerance(Watch, 0.02);
     // 4D's modal loops run in modes of their own.

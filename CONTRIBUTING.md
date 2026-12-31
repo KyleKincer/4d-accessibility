@@ -178,7 +178,7 @@ For text entered as fast as a barcode scanner sends it, in each kind of list box
 python3 test_fast_entry_fixture.py --server /path/to/4D\ Server.app
 ```
 
-Every value has to be given for the very cell it was typed in, before the client hears that the focus moved on. Add `--intel` for Rosetta, and `--plugin` with another build of the plugin to compare the two. `--passwords` hides half of the places with 4D's password font, set in the definition or by code, while a second client reads the focused element without a pause: nothing typed there may ever be read.
+Every value has to be given for the very cell it was typed in, before the client hears that the focus moved on. Add `--intel` for Rosetta, and `--plugin` with another build of the plugin to compare the two. `--poll` adds a second client that reads the focused element without a pause, and `--slow 120` a method that takes 120 ms for each entry. `--passwords` hides half of the places with 4D's password font, set in the definition or by code, while a second client reads the focused element without a pause: nothing typed there may ever be read.
 
 For native array identities, prepare with `prepare_grid_fixture.py --key-type integer` or `--key-type longint`, plus `--row-states --described`. Run `test_grid_fixture.py --run` and then `--compiled` to exercise both desktop modes. Keep the required `--server` argument when preparing.
 

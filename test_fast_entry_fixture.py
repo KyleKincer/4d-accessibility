@@ -43,7 +43,7 @@ def secret(place):
     return place[-1] % 2 == (1 if place[0] == "Field" else 0)
 
 
-def prepare(server, compiled, passwords=False):
+def prepare(server, compiled, passwords=False, slow=0):
     if FIXTURE.exists():
         FIXTURE.rename(BUILD / ("fast-entry-previous-" + uuid.uuid4().hex))
     project = project_at(FIXTURE, "FastEntry")
@@ -145,9 +145,18 @@ CANCEL
         late = [f"{name}4" for name in ("Lines", "Arrays", "Records")] + [f"Field{i}" for i in range(3, 20, 4)]
         (methods / "EntryForm.4dm").write_text("If (Form event code=On Load)\n" + "".join(f' OBJECT SET FONT(*; "{name}"; "%password")\n' for name in late)
                                                + ' File("/RESOURCES/ready.json").setText("{}")\nEnd if\n')
+    slowly = {"method": "EntrySlow", "events": ["onDataChange"]} if slow else {}
+    if slow:
+        (methods / "EntrySlow.4dm").write_text(f"var $end : Integer\n$end:=Milliseconds+{slow}\nWhile (Milliseconds<$end)\nEnd while\n")
+        for name in ("Lines", "Arrays", "Records"):
+            objects[name]["events"] = ["onDataChange"]
+            for column in objects[name]["columns"]:
+                column.update(slowly)
+        for i in range(20):
+            objects[f"Field{i}"].update(slowly)
     form = sources / "Forms/Entry"
     form.mkdir(parents=True)
-    (form / "form.4DForm").write_text(json.dumps({"windowTitle": TITLE, "width": 1000, "height": 545, "method": "EntryForm", "events": ["onLoad"],
+    (form / "form.4DForm").write_text(json.dumps({"windowTitle": TITLE, "width": 1000, "height": 545, "method": "EntryForm", "events": ["onLoad", "onDataChange"],
                                                  "pages": [None, {"objects": objects}]}, indent=2) + "\n")
     rows = sources / "TableForms/2/Rows"
     rows.mkdir(parents=True)
@@ -156,7 +165,7 @@ CANCEL
         left = (c - 1) * WIDTH
         body[f"Title{c}"] = {"type": "text", "text": f"Entry {c}", "left": left, "top": 2, "width": WIDTH - 4, "height": 16}
         body[f"Item{c}"] = {"type": "input", "left": left, "top": HEADER, "width": WIDTH - 4, "height": PITCH, "dataSource": f"[Item]c{c}",
-                            "dataSourceTypeHint": "text", "borderStyle": "none", **(hidden if c % 2 == 0 else {})}
+                            "dataSourceTypeHint": "text", "borderStyle": "none", **(hidden if c % 2 == 0 else {}), **slowly}
     end = HEADER + PITCH
     (rows / "form.4DForm").write_text(json.dumps({"destination": "listScreen", "width": WIDTH * COLUMNS, "height": end, "markerHeader": HEADER, "markerBody": end,
                                                  "markerBreak": end, "markerFooter": end, "pages": [None, {"objects": body}]}, indent=2) + "\n")
@@ -257,7 +266,7 @@ def score(entries, stored, heard):
             total["value at some time" if any(line.get("value") == entry["text"] for line in lines) else "no value"] += 1
         elif left and min(line["at"] for line in whole) > left[-1]["at"]:
             total["whole, only after the focus moved"] += 1
-        elif left and left[-1].get("value") != entry["text"]:
+        elif left and (left[-1].get("value") != entry["text"] or not left[-1].get("complete")):
             total["whole, then not when left"] += 1
         else:
             total["whole"] += 1
@@ -274,6 +283,8 @@ def main():
     parser.add_argument("--only", action="append", choices=[*LISTS, "Field"])
     parser.add_argument("--out", type=Path, default=BUILD / "fast-entry-report.json")
     parser.add_argument("--plugin", type=Path, help="another build of the plugin to test")
+    parser.add_argument("--poll", action="store_true", help="have a second client read the focused element without a pause")
+    parser.add_argument("--slow", type=int, default=0, help="milliseconds a method takes for each entry, as one that looks a value up")
     parser.add_argument("--passwords", action="store_true", help="hide half of the places with 4D's password font: nothing typed there may ever be read")
     parser.add_argument("--hold", action="store_true", help="leave the fixture open")
     args = parser.parse_args()
@@ -286,7 +297,7 @@ def main():
     subprocess.run(["xcrun", "clang", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror", str(ROOT / "tests/FastEntryClient.m"), "-framework", "Cocoa", "-o", str(client)], check=True)
     global PLUGIN
     PLUGIN = args.plugin or PLUGIN
-    project = prepare(args.server.expanduser().resolve(), not args.interpreted, args.passwords)
+    project = prepare(args.server.expanduser().resolve(), not args.interpreted, args.passwords, args.slow)
     resources = FIXTURE / "Resources"
     environment = {name: value for name, value in os.environ.items() if name != "AXB_ACTIVATION"}
     log = (BUILD / "fast-entry.log").open("w")
@@ -304,7 +315,7 @@ def main():
         heard_at = BUILD / "fast-entry-heard.jsonl"
         watch = subprocess.Popen([str(client), "watch", str(process.pid)], stdout=heard_at.open("w"))
         ax.wait_for(lambda: "ready" in heard_at.read_text(), "The client is not observing", timeout=20)
-        if args.passwords:
+        if args.passwords or args.poll:
             polled_at = BUILD / "fast-entry-polled.jsonl"
             poll = subprocess.Popen([str(client), "poll", str(process.pid)], stdout=polled_at.open("w"))
         if args.hold:
