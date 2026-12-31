@@ -3,6 +3,7 @@
 
 Each case opens a form with no bridge code and one kind of source: database fields, fields beside a
 calculated column, an entity selection, a collection, arrays the adapter cannot read, or no column.
+The first four run with a few records and with 2,500, over the 2,000 rows areas were once limited to.
 A client then reads the window. 4D must show no error, the area must be published, and an ordinary
 field must still answer. --kit runs a released kit's plugin and components instead of build/.
 
@@ -23,14 +24,15 @@ SOURCES = {
     "fields": "$error:=AL_AddColumn(Form.area; ->[Card]number)\n  $error:=AL_AddColumn(Form.area; ->[Card]name)\n  $error:=AL_AddColumn(Form.area; ->[Card]paid)",
     "fields and calculated": "$error:=AL_AddColumn(Form.area; ->[Card]name)\n  $error:=AL_AddCalculatedColumn(Form.area; Is text; \"Calculate\")",
     "entities": "Form.data:=ds.Card.all()\n  sourceObject:=Form.data\n  $error:=AL_SetAreaPtrProperty(Form.area; ALP_Area_EntitySelection; ->sourceObject)\n  $error:=AL_AddEntityColumn(Form.area; \"name\"; Is text)",
-    "collection": "sourceCollection:=New collection(New object(\"name\"; \"One\"); New object(\"name\"; \"Two\"))\n  $error:=AL_SetAreaPtrProperty(Form.area; ALP_Area_Collection; ->sourceCollection)\n  $error:=AL_AddEntityColumn(Form.area; \"name\"; Is text)",
+    "collection": "sourceCollection:=ds.Card.all().toCollection(\"name\")\n  $error:=AL_SetAreaPtrProperty(Form.area; ALP_Area_Collection; ->sourceCollection)\n  $error:=AL_AddEntityColumn(Form.area; \"name\"; Is text)",
     "other arrays": "$error:=AL_AddColumn(Form.area; ->aText)\n  $error:=AL_AddColumn(Form.area; ->aPicture)\n  $error:=AL_AddColumn(Form.area; ->aObject)\n  $error:=AL_AddColumn(Form.area; ->aPointer)\n  $error:=AL_AddColumn(Form.area; ->aBlob)",
     "no column": "$error:=0",
 }
 ARRAYS = {"aText": "TEXT", "aPicture": "PICTURE", "aObject": "OBJECT", "aPointer": "POINTER", "aBlob": "BLOB"}
+RECORDS = {"fields": (5, 2500), "fields and calculated": (5, 2500), "entities": (5, 2500), "collection": (5, 2500)}
 STARTUP = "var $i; $window : Integer\n" + "".join(f"ARRAY {k}({n}; 3)\n" for n, k in ARRAYS.items()) + """aText{1}:="First"
 TRUNCATE TABLE([Card])
-For ($i; 1; 5)
+For ($i; 1; //COUNT)
  CREATE RECORD([Card])
  [Card]number:=$i
  [Card]name:="Card "+String($i)
@@ -65,7 +67,19 @@ def catalog():
             f'<table name="Card" uuid="{table}" id="1">{body}<primary_key field_name="number" field_uuid="{ids["number"]}"/></table></base>\n')
 
 
-def run(project, compiled, kind):
+def outside_lists(window, suffix):
+    """Find an element without reading the rows of a long list, which find() refuses."""
+    pending = [window]
+    while pending:
+        element = pending.pop()
+        if (element.read("AXIdentifier") or "").endswith(suffix):
+            return element
+        if element.read("AXRole") != "AXTable":
+            pending.extend(e for e in element.read("AXChildren") or [] if isinstance(e, ax.Element))
+    return None
+
+
+def run(project, compiled, kind, records):
     resources = base.FIXTURE / "Resources"
     (resources / "state.json").unlink(missing_ok=True)
     data = base.FIXTURE / "synthetic.4dd"
@@ -86,12 +100,13 @@ def run(project, compiled, kind):
         time.sleep(1)
         wait_for_start(process, project, state, BUILD, timeout=60, awake=False, area_list_demo=True, area_list_title=base.demo_title())
         shown = state()
+        failures += [] if kind not in RECORDS or shown.get("rows") == records else [f"AreaList shows {shown.get('rows')} rows, not {records}"]
         window = next(w for w in app.read("AXWindows") if w.read("AXTitle") == base.TITLE)
         wake(process)
         time.sleep(6)
         extra = [t for w in app.read("AXWindows") or [] if (t := w.read("AXTitle")) not in (base.TITLE, "Application")]
         failures += [f"4D opened {extra}"] if extra else []
-        area, note = window.find("/Lines"), window.find("/Note")
+        area, note = window.find("/Lines"), outside_lists(window, "/Note")
         failures += [] if area and area.read("AXRole") == "AXTable" else ["the area is not published"]
         failures += [] if note and note.read("AXValue") == "Ordinary note" else ["the ordinary field is not published"]
         before = state().get("at")
@@ -123,13 +138,13 @@ def main():
         parser.error("Close 4D before launching this owned fixture")
     package = lambda name: next(args.kit.rglob(name)) if args.kit else BUILD / name
     passed = True
-    for kind in args.kind or SOURCES:
+    for kind, records in ((kind, n) for kind in args.kind or SOURCES for n in RECORDS.get(kind, (5,))):
         project = base.prepare(args.server.resolve(), args.area_list_plugin.resolve(), package("AccessibilityBridge.bundle"),
-                               [package("AccessibilityBridge.4dbase"), package("AccessibilityBridge_ALP.4dbase")], False, arrays=ARRAYS, startup=STARTUP,
+                               [package("AccessibilityBridge.4dbase"), package("AccessibilityBridge_ALP.4dbase")], False, arrays=ARRAYS, startup=STARTUP.replace("//COUNT", str(records)),
                                form=FORM.replace("//SOURCE", SOURCES[kind]), catalog=catalog(),
                                extra={"Compiler_Sources": "C_OBJECT(sourceObject)\nC_COLLECTION(sourceCollection)\nC_LONGINT(Calculate; $1; $2; $3; $5; $6)\nC_POINTER(Calculate; $4)\n", "Calculate": "#DECLARE($a : Integer; $c : Integer; $k : Integer; $p : Pointer; $f : Integer; $n : Integer)\n"})
         for mode in args.mode or ("interpreted", "compiled"):
-            passed = run(project, mode == "compiled", kind) and passed
+            passed = run(project, mode == "compiled", kind, records) and passed
     raise SystemExit(0 if passed else 1)
 
 

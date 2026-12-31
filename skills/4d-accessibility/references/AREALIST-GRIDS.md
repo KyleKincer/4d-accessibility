@@ -8,6 +8,7 @@ With the plugin, the component and the AreaList adapter installed, every AreaLis
 - **Columns** are `column.N`, where N is AreaList's own column number. It stays the same when the user moves, hides or locks columns.
 - **Up to 100,000 rows.** Only the rows on screen are measured. A longer list is named as one table without cells. In a list of over 2,000 rows that has hidden rows or rows of several heights, the frames of rows off screen are estimates; those on screen are exact.
 - **Database fields.** A list of fields has the values of the records on screen. Others say "Not read: this row is not on screen", because reading them would load records. Its cells are read only.
+- **Entity selections and collections** are named as one table without cells.
 - **Calculated columns** have a value once AreaList has drawn the row. The bridge does not run the column's method.
 - **Passwords and hidden cells** publish nothing, as in a configured grid.
 - **Other layouts.** A transposed or hierarchical area, or one with several lines of cells for each row, is named as one table without cells.

@@ -29,7 +29,9 @@ End if
 If ($column.calculated=True)
  If ($column.shownCheckbox=True)
   $error:=AL_GetCellPtrProperty($area; $row; $column.number; ALP_Cell_Value; ->$boolean)
-  If ($error=0)
+  If ($error#0)
+   $state.unsettled:=($state.unsettled=True) | (($row>=Num($state.firstRow)) & ($row<=Num($state.lastRow)))
+  Else
    $result.role:="checkbox"
    $result.checked:=Num($boolean)
    $result.value:=String($result.checked)
@@ -40,8 +42,14 @@ If ($column.calculated=True)
  // Off screen, a calculated cell can have no value yet. This getter reports that as an error,
  // where the text getter opens the debugger of an interpreted project.
  $error:=AL_GetCellPtrProperty($area; $row; $column.number; ALP_Cell_FormattedValue; ->$text)
+ If ($error#0)
+  // $text can be undefined now. Just after a sort or scroll AreaList has not fetched a row on
+  // screen yet: the next description asks for these values again.
+  $state.unsettled:=($state.unsettled=True) | (($row>=Num($state.firstRow)) & ($row<=Num($state.lastRow)))
+  return
+ End if
  $result.value:=$text
- If (($error=0) & (AL_GetColumnLongProperty($area; $column.number; ALP_Column_Attributed)#0))
+ If ((AL_GetColumnLongProperty($area; $column.number; ALP_Column_Attributed)#0))
   $result.value:=AL_GetPlainText($text)
  End if
  return

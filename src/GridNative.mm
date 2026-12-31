@@ -446,6 +446,10 @@ BOOL AXBGridRevealMatchesElement(id element, NSDictionary *activity) {
 - (id)accessibilityParent { return self.cell; }
 - (NSString *)accessibilityRole {
     if (AXBGridRowIsGroup(self.table.grid.descriptor, self.cell.row.key)) return NSAccessibilityStaticTextRole;
+    // An open cell is typed into, also where the bridge itself cannot edit the column. A password in
+    // one must be a secure field, or VoiceOver could say the keys.
+    NSDictionary *focus = self.cell.holdsFocus ? self.table.grid.descriptor[@"focused"] : nil;
+    if (focus[@"value"] || [focus[@"protected"] boolValue]) return NSAccessibilityTextFieldRole;
     NSUInteger column = [self.table.grid indexOfColumn:self.cell.columnKey];
     return column != NSNotFound && [self.table.grid.descriptor[@"columns"][column][@"editable"] boolValue] ? NSAccessibilityTextFieldRole : NSAccessibilityStaticTextRole;
 }

@@ -2,7 +2,7 @@
 // native accessibility readers consume only the published descriptor/pages.
 #DECLARE($operation : Text; $options : Object; $state : Object; $request : Object) -> $result : Object
 var $node; $columnsByID; $column; $known; $positions; $frames; $headers; $rowFrames; $descriptor; $item; $cell; $editor; $metadata : Object
-var $rows; $columns; $selected; $visible; $rowLayout; $columnLayout; $bindings; $allKeys : Collection
+var $rows; $columns; $selected; $visible; $rowLayout; $columnLayout; $bindings; $allKeys; $shownValues : Collection
 var $handle; $keys; $previous : Pointer
 var $area; $error; $count; $columnCount; $row; $i; $number; $originX; $originY; $locked; $keyColumn; $entryRow; $entryColumn; $display; $entry; $kind; $visibleIndex; $first; $table; $places; $gone; $lastRow; $shownFirst : Integer
 var $left; $top; $width; $height; $scrollTop; $scrollLeft; $offset; $columnLeft; $columnWidth; $rowTop; $rowHeight; $headerHeight; $lockedRight; $x; $y; $right; $bottom; $layoutHeight : Real
@@ -545,11 +545,45 @@ If ($positional)
  $label:=AL_GetAreaTextProperty($area; ALP_Area_SortList)
  If ($fields)
   $label:=$label+":"+String($state.firstRow)+":"+String($state.lastRow)
+  // A new order or selection can put other records on the same rows. AreaList holds the rows on
+  // screen, so reading them loads nothing. Only their digest is kept, and it is not published.
+  $shownValues:=New collection
+  For each ($item; $columns)
+   $number:=$columnsByID[$item.id].number
+   $format:=""
+   $error:=AL_GetColumnPtrProperty($area; $number; ALP_Column_FormatResolved; ->$format)
+   $secret:=($error#0)
+   If (Not($secret))
+    If (Length($format)=1)
+     $secret:=Character code($format)=8226
+    End if
+   End if
+   If (Not($secret))
+    For ($row; $first; $lastRow)
+     $format:=""
+     $error:=AL_GetCellPtrProperty($area; $row; $number; ALP_Cell_FormattedValue; ->$format)
+     If ($error=0)
+      $shownValues.push($format)
+     Else
+      $shownValues.push(Null)
+     End if
+    End for
+   End if
+  End for each
+  $label:=$label+":"+Generate digest(JSON Stringify($shownValues); SHA256 digest)
  End if
  If (Compare strings($label; String($state.valuesOf); sk char codes)#0)
   $state.valuesOf:=$label
   $state.values:=Num($state.values)+1
+  $state.retries:=0
+ Else
+  // A cell AreaList never has a value for, such as one whose callback fails, is not asked for ever.
+  If (($state.unsettled=True) & (Num($state.retries)<10))
+   $state.values:=Num($state.values)+1
+   $state.retries:=Num($state.retries)+1
+  End if
  End if
+ $state.unsettled:=False
  $descriptor.values:=$state.values
 End if
 $state.descriptor:=$descriptor
