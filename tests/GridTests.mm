@@ -53,6 +53,25 @@ static NSMutableDictionary *Outline(void) {
     });
     return grid;
 }
+static void ProtectedTests(void) {
+    NSMutableDictionary *grid = Copy(Descriptor(2));
+    NSString *row = grid[@"rows"][0], *column = grid[@"columns"][0][@"id"];
+    grid[@"focused"] = @{@"row": row, @"column": column, @"protected": @YES};
+    Check(AXBValidateGrid(grid) == nil, "a protected open cell is accepted without its text");
+    grid[@"focused"] = @{@"row": row, @"column": column, @"protected": @YES, @"value": @"marzipan"};
+    Check(AXBValidateGrid(grid) != nil, "a protected open cell cannot carry its text");
+    grid[@"focused"] = @{@"row": row, @"column": column, @"protected": @1};
+    Check(AXBValidateGrid(grid) != nil, "cell protection must be a Boolean");
+    NSDictionary *(^page)(NSDictionary *) = ^NSDictionary *(NSDictionary *cell) {
+        NSMutableDictionary *full = [@{@"column": column, @"value": @"", @"enabled": @YES, @"editable": @NO, @"protected": @YES} mutableCopy];
+        [full addEntriesFromDictionary:cell];
+        return @{@"node": @"grid", @"generation": @"grid-a", @"order": @1, @"row": @0, @"column": @0, @"rows": @[@{@"id": row, @"cells": @[full]}]};
+    };
+    Check(AXBValidateGridPage(page(@{})) == nil, "a protected cell is accepted without its value");
+    Check(AXBValidateGridPage(page(@{@"value": @"marzipan"})) != nil, "a protected cell cannot carry its value");
+    Check(AXBValidateGridPage(page(@{@"value": @"\u2022\u2022\u2022"})) != nil, "a protected cell cannot carry a mark for each character");
+    Check(AXBValidateGridPage(page(@{@"editable": @YES})) != nil, "a protected cell cannot offer editing");
+}
 static void OutlineTests(void) {
     NSDictionary *valid = Outline();
     Check(AXBValidateGrid(valid) == nil, "nested outline accepts explicit unknown selection and repeated labels");
@@ -175,6 +194,7 @@ static void OutlineDisclosureTests(void) {
 int main(void) {
     @autoreleasepool {
         OutlineTests();
+    ProtectedTests();
         OutlineDisclosureTests();
         NSMutableDictionary *clickGrid = Copy(Descriptor(2));
         NSString *row0 = clickGrid[@"rows"][0], *row1 = clickGrid[@"rows"][1];

@@ -130,7 +130,7 @@ If (New collection("gridReveal"; "gridEdit"; "gridPress"; "gridSetValue"; "gridS
   If (Not($column.typed) | (New collection(1; 3; 5).indexOf($mode)<0) | ((AL_GetAreaLongProperty($area; ALP_Area_ReadOnly)%2)#0) | (AL_GetCellLongProperty($area; $position; $column.number; ALP_Cell_Invisible)#0))
    return
   End if
-  If (AL_GetCellTextProperty($area; $position; $column.number; ALP_Cell_FormatResolved)=Char(8226))
+  If (AXB_ALPProtected($area; $position; $column.number))
    $result.message:="Protected AreaList editing requires a write-only editor"
    return
   End if

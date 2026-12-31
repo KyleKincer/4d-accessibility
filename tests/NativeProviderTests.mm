@@ -1735,6 +1735,43 @@ static void FocusAfterLayoutTest(void) {
           "an ordinary value change moves neither layout nor focus");
     [window close]; Pump();
 }
+static void ProtectedCellTest(void) {
+    NSWindow *window = Window(@"AXB protected grid cell");
+    [NSApp activateIgnoringOtherApps:YES]; [window makeKeyAndOrderFront:nil]; Pump();
+    NSString *session = Open(window, 9033);
+    NSMutableDictionary *grid = [@{@"generation": @"protected", @"order": @1, @"rows": @[@"one"],
+        @"columns": @[@{@"id": @"code", @"label": @"Code", @"enabled": @YES, @"editable": @YES}],
+        @"visible": @[@"one"], @"selected": @[], @"frames": @{@"one": @{@"code": @[@10, @30, @200, @28]}},
+        @"actions": @{@"select": @YES, @"reveal": @YES, @"edit": @YES}} mutableCopy];
+    NSMutableDictionary *snapshot = [@{@"version": @1, @"revision": @1, @"label": @"Protected cell", @"enabled": @YES} mutableCopy];
+    __block NSUInteger revision = 0;
+    void (^publish)(NSDictionary *, NSDictionary *) = ^(NSDictionary *focused, NSDictionary *cell) {
+        if (focused) grid[@"focused"] = focused; else [grid removeObjectForKey:@"focused"];
+        snapshot[@"revision"] = @(++revision);
+        snapshot[@"nodes"] = @[@{@"id": @"items", @"role": @"table", @"label": @"Items", @"value": @"", @"visible": @YES, @"enabled": @YES,
+                                 @"frame": @[@10, @20, @300, @140], @"grid": [grid copy]}];
+        NSDictionary *page = @{@"node": @"items", @"generation": @"protected", @"order": @1, @"row": @0, @"column": @0, @"rows": @[@{@"id": @"one", @"cells": @[cell]}]};
+        Check([Exchange(window, 9033, 1, session, snapshot, nil, nil, nil, @[page])[@"ok"] boolValue], "protected grid snapshot accepted"); Pump();
+    };
+    NSDictionary *hidden = @{@"column": @"code", @"value": @"", @"enabled": @YES, @"editable": @NO, @"protected": @YES};
+    publish(nil, hidden);
+    AXBGridNode *table = Provider(window).accessibilityChildren.firstObject;
+    id cell = [table accessibilityCellForColumn:0 row:0], text = [cell accessibilityChildren][0];
+    for (NSDictionary *focused in @[@{}, @{@"row": @"one", @"column": @"code", @"protected": @YES}]) {
+        publish(focused.count ? focused : nil, hidden);
+        Check([[text accessibilityRole] isEqual:NSAccessibilityTextFieldRole] && [[text accessibilitySubrole] isEqual:NSAccessibilitySecureTextFieldSubrole], "a protected cell is a secure field, closed and open");
+        Check([[cell accessibilityValue] isEqual:@""] && [[text accessibilityValue] isEqual:@""] && [text accessibilityNumberOfCharacters] == 0 &&
+              ![text accessibilitySelectedText].length && NSEqualRanges([text accessibilitySelectedTextRange], NSMakeRange(0, 0)), "a protected cell gives no text, length or selection");
+        Check(!AXBAttributeIsSettable(text, NSAccessibilityValueAttribute) && !AXBAttributeIsSettable(text, NSAccessibilitySelectedTextRangeAttribute), "a protected cell offers no editing");
+    }
+    Check([cell isAccessibilityFocused], "an open protected cell still has the focus");
+    // The cell can stop being a password's before its page is read again: the last page still counts.
+    publish(@{@"row": @"one", @"column": @"code", @"value": @"marzipan", @"selection": @[@0, @3]}, hidden);
+    Check([[text accessibilityValue] isEqual:@""] && ![text accessibilitySelectedText].length, "a cell last read as protected withholds its editor's text");
+    publish(@{@"row": @"one", @"column": @"code", @"value": @"Plain", @"selection": @[@0, @3]}, @{@"column": @"code", @"value": @"Plain", @"enabled": @YES, @"editable": @YES});
+    Check([[text accessibilityValue] isEqual:@"Plain"] && [[text accessibilitySelectedText] isEqual:@"Pla"] && ![text accessibilitySubrole], "an ordinary cell keeps its text and selection");
+    [window close]; Pump();
+}
 static void GridControlsTest(void) {
     NSWindow *window = Window(@"AXB typed grid controls");
     AXBStepperTestView *canvas = [[AXBStepperTestView alloc] initWithFrame:window.contentView.bounds];
@@ -3090,6 +3127,7 @@ int main(void) {
         RefreshDelayTest();
         GridRefreshDelayTest();
         GridControlsTest();
+        ProtectedCellTest();
         GridHeaderTest();
         GridValueNotificationTest();
         CheckboxFeedbackTest();
