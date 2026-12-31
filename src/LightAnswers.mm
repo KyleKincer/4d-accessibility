@@ -828,6 +828,12 @@ static NSDictionary *OpenListCell(const AXBPlace &place, CALayer *layer, NSDicti
     return cell;
 }
 
+// The same for a point, only where the point is in that cell.
+static NSDictionary *OpenListCellAt(const AXBPlace &place, CALayer *layer, NSDictionary *info, NSArray<NSString *> *path, NSString *table, const CGPoint *point, BOOL focused) {
+    NSDictionary *cell = point || focused ? OpenListCell(place, layer, info, path, table) : nil;
+    return cell && point && !NSPointInRect(NSPointFromCGPoint(*point), [cell[@"area"] rectValue]) ? nil : cell;
+}
+
 static NSDictionary *Describe(const AXBPlace &place, CALayer *context, NSDictionary *objects, CALayer *layer, NSArray<NSString *> *path, NSString *base, const CGPoint *point, BOOL focused) {
     NSDictionary *info = objects[layer.name] ?: @{};
     NSString *type = info[@"type"] ?: @"";
@@ -899,7 +905,7 @@ static NSDictionary *Describe(const AXBPlace &place, CALayer *context, NSDiction
     } else if ([type isEqual:@"picture"]) {
         facts[@"role"] = NSAccessibilityImageRole;
         label = stored ?: help;
-    } else if (NSDictionary *cell = focused && [type isEqual:@"subform"] && info[@"listForm"] ? OpenListCell(place, layer, info, path, identifier) : nil) {
+    } else if (NSDictionary *cell = [type isEqual:@"subform"] && info[@"listForm"] ? OpenListCellAt(place, layer, info, path, identifier, point, focused) : nil) {
         [facts removeObjectForKey:@"help"]; [facts addEntriesFromDictionary:cell];
         facts[@"part"] = @YES; label = cell[@"label"]; area = [cell[@"area"] rectValue];
     } else {
