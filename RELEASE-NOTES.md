@@ -15,7 +15,7 @@ This release changes only the AreaList Pro adapter and the grid model behind it.
 - An AreaList of database fields now has its rows and columns, and the values of the records on screen. Other rows say "Not read: this row is not on screen", because reading them would load records. Its cells are read only.
 - An AreaList that shows an entity selection or a collection is now one table with its name and no rows. These raised no error before, but were missing.
 - After a sort or a new selection, a list can be read as it was up to 1.2 seconds ago. AreaList Pro areas and list boxes in 0.44.1 do the same. An action on a row read before the change selects whatever is in that place now, so read the row again first.
-- [AreaList source acceptance](test_alp_sources.py); [field list acceptance](test_alp_fields.py).
+- [AreaList source acceptance](test_alp_sources.py); field list acceptance: `test_alp_fields.py`.
 
 **Text that AreaList Pro hides as a password is no longer published**
 
