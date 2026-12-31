@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 # SHA-256 of lowercase names that must never appear in this public repository, in any file's
@@ -65,6 +66,11 @@ def main():
     host = (ROOT / "host/OptionalMethods/AXB_Host.4dm").read_text()
     if not isinstance(plugin_id, int) or plugin_id <= 0 or f"Find in array($numbers; {plugin_id})" not in host:
         failures.append("Plugin manifest ID and optional host lookup differ")
+    # Its imports load macOS frameworks, so this start-up check runs only there.
+    if sys.platform == "darwin":
+        started = subprocess.run([sys.executable, str(ROOT / "test_server_list_fixture.py"), "--help"], capture_output=True, text=True)
+        if started.returncode:
+            failures.append(f"test_server_list_fixture.py --help failed:\n{started.stderr}")
     for failure in failures:
         print(failure)
     if failures:
