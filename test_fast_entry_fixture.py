@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -37,7 +38,12 @@ LISTS = {"Lines": (20, 20), "Arrays": (520, 20), "Records": (20, 210), "Items": 
 WIDTH, PITCH, HEADER = 110, 20, 22
 
 
-def prepare(server, compiled):
+def secret(place):
+    """With --passwords, columns 2 and 4 and every other field hide what is typed."""
+    return place[-1] % 2 == (1 if place[0] == "Field" else 0)
+
+
+def prepare(server, compiled, passwords=False):
     if FIXTURE.exists():
         FIXTURE.rename(BUILD / ("fast-entry-previous-" + uuid.uuid4().hex))
     project = project_at(FIXTURE, "FastEntry")
@@ -118,6 +124,8 @@ CANCEL
         definition.update(source)
         return definition
 
+    # Nothing but 4D's password font tells them apart. It comes from the definition, or from code as the form opens.
+    hidden = {"fontFamily": "%password"} if passwords else {}
     objects = {
         "Lines": listbox("Lines", LISTS["Lines"], "collection", {"dataSource": "Form.lines"}, lambda c: f"This.c{c}"),
         "Arrays": listbox("Arrays", LISTS["Arrays"], "array", {}, lambda c: f"entry{c}"),
@@ -129,6 +137,14 @@ CANCEL
         left, top = field_at(i)
         objects[f"Name{i}"] = {"type": "text", "text": f"Entry {i}", "left": left, "top": top, "width": 60, "height": 18}
         objects[f"Field{i}"] = {"type": "input", "left": left + 64, "top": top, "width": 150, "height": 18, "dataSource": f"Form.f{i}"}
+    if passwords:
+        for name in ("Lines", "Arrays", "Records"):
+            objects[name]["columns"][1].update(hidden)
+        for i in range(1, 20, 4):
+            objects[f"Field{i}"].update(hidden)
+        late = [f"{name}4" for name in ("Lines", "Arrays", "Records")] + [f"Field{i}" for i in range(3, 20, 4)]
+        (methods / "EntryForm.4dm").write_text("If (Form event code=On Load)\n" + "".join(f' OBJECT SET FONT(*; "{name}"; "%password")\n' for name in late)
+                                               + ' File("/RESOURCES/ready.json").setText("{}")\nEnd if\n')
     form = sources / "Forms/Entry"
     form.mkdir(parents=True)
     (form / "form.4DForm").write_text(json.dumps({"windowTitle": TITLE, "width": 1000, "height": 545, "method": "EntryForm", "events": ["onLoad"],
@@ -140,7 +156,7 @@ CANCEL
         left = (c - 1) * WIDTH
         body[f"Title{c}"] = {"type": "text", "text": f"Entry {c}", "left": left, "top": 2, "width": WIDTH - 4, "height": 16}
         body[f"Item{c}"] = {"type": "input", "left": left, "top": HEADER, "width": WIDTH - 4, "height": PITCH, "dataSource": f"[Item]c{c}",
-                            "dataSourceTypeHint": "text", "borderStyle": "none"}
+                            "dataSourceTypeHint": "text", "borderStyle": "none", **(hidden if c % 2 == 0 else {})}
     end = HEADER + PITCH
     (rows / "form.4DForm").write_text(json.dumps({"destination": "listScreen", "width": WIDTH * COLUMNS, "height": end, "markerHeader": HEADER, "markerBody": end,
                                                  "markerBreak": end, "markerFooter": end, "pages": [None, {"objects": body}]}, indent=2) + "\n")
@@ -258,6 +274,7 @@ def main():
     parser.add_argument("--only", action="append", choices=[*LISTS, "Field"])
     parser.add_argument("--out", type=Path, default=BUILD / "fast-entry-report.json")
     parser.add_argument("--plugin", type=Path, help="another build of the plugin to test")
+    parser.add_argument("--passwords", action="store_true", help="hide half of the places with 4D's password font: nothing typed there may ever be read")
     parser.add_argument("--hold", action="store_true", help="leave the fixture open")
     args = parser.parse_args()
     if subprocess.run(["pgrep", "-x", "4D"], capture_output=True).returncode == 0:
@@ -269,14 +286,14 @@ def main():
     subprocess.run(["xcrun", "clang", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror", str(ROOT / "tests/FastEntryClient.m"), "-framework", "Cocoa", "-o", str(client)], check=True)
     global PLUGIN
     PLUGIN = args.plugin or PLUGIN
-    project = prepare(args.server.expanduser().resolve(), not args.interpreted)
+    project = prepare(args.server.expanduser().resolve(), not args.interpreted, args.passwords)
     resources = FIXTURE / "Resources"
     environment = {name: value for name, value in os.environ.items() if name != "AXB_ACTIVATION"}
     log = (BUILD / "fast-entry.log").open("w")
     process = subprocess.Popen([*(["arch", "-x86_64"] if args.intel else []), APPLICATION, "--project", str(project), "--opening-mode",
                                 "interpreted" if args.interpreted else "compiled", "--create-data", "--data", str(FIXTURE / "Data.4DD"), "--webadmin-auto-start", "false"],
                                stdout=log, stderr=log, env=environment)
-    watch = None
+    watch = poll = None
     try:
         wait_for_start(process, project, lambda: (resources / "ready.json").exists() or (resources / "error.json").exists(), BUILD, timeout=90, awake=False)
         assert not (resources / "error.json").exists(), (resources / "error.json").read_text()
@@ -287,6 +304,9 @@ def main():
         heard_at = BUILD / "fast-entry-heard.jsonl"
         watch = subprocess.Popen([str(client), "watch", str(process.pid)], stdout=heard_at.open("w"))
         ax.wait_for(lambda: "ready" in heard_at.read_text(), "The client is not observing", timeout=20)
+        if args.passwords:
+            polled_at = BUILD / "fast-entry-polled.jsonl"
+            poll = subprocess.Popen([str(client), "poll", str(process.pid)], stdout=polled_at.open("w"))
         if args.hold:
             print("HOLD", process.pid, origin, flush=True)
             process.wait()
@@ -323,6 +343,29 @@ def main():
         stored = json.loads((resources / "stored.json").read_text("utf-8-sig"))
         heard = [json.loads(line) for line in heard_at.read_text().splitlines()][1:]
         totals, wrong = score(entries.made, stored, heard)
+        if args.passwords:
+            polled = [json.loads(line) for line in polled_at.read_text().splitlines()]
+            places = {}
+            for name in LISTS:
+                for row, held in enumerate(stored[name], 1):
+                    places.update({held[f"c{c}"]: (name, row, c) for c in range(1, COLUMNS + 1) if held.get(f"c{c}")})
+            places.update({stored[f"f{i}"]: ("Field", i) for i in range(20) if stored[f"f{i}"]})
+            typed = [e["text"] for e in entries.made if e["text"] in places]
+            hidden = [text for text in typed if secret(places[text])]
+            # Any piece that only a hidden text has: each has a number of its own.
+            leaks = [line for line in heard + polled if any(text[:5] in str(line.get("value", "")) for text in hidden)]
+            columns = lambda identifier: identifier.rsplit("/", 1)[-1]
+            spoken = [line for line in heard + polled if line.get("value") and re.fullmatch(r"(Lines|Arrays|Records|Item)[24]|Field\d*[13579]", columns(line["id"]))]
+            open_ones = [text for text in typed if text not in hidden]
+            given = sum(any(line.get("value") == text for line in heard) for text in open_ones)
+            print(f"{len(hidden)} hidden texts typed; answers that held any of one: {len(leaks)}; hidden places that gave any text: {len(spoken)}; polled values: {len(polled)}")
+            print(f"{given} of {len(open_ones)} texts in the places beside them given")
+            for line in (leaks + spoken)[:8]:
+                print("  LEAK", line)
+            args.out.write_text(json.dumps({"entries": entries.made, "stored": stored, "heard": heard, "polled": polled}, indent=1) + "\n")
+            passed = hidden and polled and not leaks and not spoken and given == len(open_ones)
+            print("PASS" if passed else "FAIL")
+            sys.exit(0 if passed else 1)
         args.out.write_text(json.dumps({"entries": entries.made, "stored": stored, "heard": heard}, indent=1) + "\n")
         print(f"{'x86_64' if args.intel else 'arm64'}, {args.gap} ms between keys, {args.rest} s after each; entries took {min(e['ms'] for e in entries.made):.0f} to {max(e['ms'] for e in entries.made):.0f} ms")
         for (group, end), total in sorted(totals.items()):
@@ -332,8 +375,9 @@ def main():
         print("FAIL" if failed else "PASS")
         sys.exit(1 if failed else 0)
     finally:
-        if watch:
-            watch.kill()
+        for client_process in (watch, poll):
+            if client_process:
+                client_process.kill()
         process.kill()
         process.wait()
         log.close()

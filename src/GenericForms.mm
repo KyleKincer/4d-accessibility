@@ -50,7 +50,8 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
             NSDictionary *metadata = [object[@"axb"] isKindOfClass:NSDictionary.class] ? object[@"axb"] : nil;
             if ([metadata[@"label"] isKindOfClass:NSString.class] && [metadata[@"label"] length]) info[@"label"] = metadata[@"label"];
             if ([metadata[@"automationKey"] isKindOfClass:NSString.class] && [metadata[@"automationKey"] length]) info[@"automationKey"] = metadata[@"automationKey"];
-            if ([metadata[@"protected"] isEqual:@YES]) info[@"protected"] = @YES;
+            // 4D's password font hides a text whatever the object is called.
+            if ([metadata[@"protected"] isEqual:@YES] || [object[@"fontFamily"] isEqual:@"%password"]) info[@"protected"] = @YES;
             if (metadata[@"keyProperty"] || metadata[@"keyColumn"]) info[@"rowKeys"] = @YES;
             // A list box's columns: their titles and widths, as defined.
             if ([object[@"columns"] isKindOfClass:NSArray.class]) {
@@ -70,6 +71,7 @@ static NSDictionary<NSString *, NSDictionary *> *ObjectsOf(NSDictionary *definit
                                          @"tick": @([column[@"controlType"] isEqual:@"checkbox"]),
                                          // A column of checkboxes or pictures: a cell without text is not blank.
                                          @"textless": @([@[@"checkbox", @"picture"] containsObject:column[@"controlType"] ?: @""] || [@[@"boolean", @"picture"] containsObject:column[@"dataSourceTypeHint"] ?: @""]),
+                                         @"protected": @([columnMetadata[@"protected"] isEqual:@YES] || [column[@"fontFamily"] isEqual:@"%password"]),
                                          @"hidden": @([column[@"visibility"] isEqual:@"hidden"])}];
                 }
                 info[@"columns"] = columns;

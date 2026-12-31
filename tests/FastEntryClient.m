@@ -1,5 +1,7 @@
 // A small accessibility client for test_fast_entry_fixture.py.
 //   watch PID            observes focus and value changes, and prints what it reads on each as JSON lines
+//   poll PID             reads the focused element, and the one that had the focus before it, without a
+//                        pause, and prints each value once
 //   wheel X Y LINES      turns the mouse wheel there
 //   type GAP KEY TEXT [KEY TEXT ...]
 //                        types each TEXT with GAP ms between the keys, then the key with code KEY.
@@ -97,6 +99,27 @@ int main(int argc, const char *argv[]) {
             CGEventPost(kCGHIDEventTap, wheel);
             CFRelease(move); CFRelease(wheel);
             return 0;
+        }
+        if (argc == 3 && !strcmp(argv[1], "poll")) {
+            AXUIElementRef application = AXUIElementCreateApplication(atoi(argv[2]));
+            NSMutableSet<NSString *> *seen = [NSMutableSet new];
+            NSMutableArray *held = [NSMutableArray new];
+            for (;;) @autoreleasepool {
+                id focus = Read(application, @"AXFocusedUIElement");
+                if (focus && ![focus isEqual:held.firstObject]) [held insertObject:focus atIndex:0];
+                if (held.count > 3) [held removeLastObject];
+                for (id element in held) {
+                    AXUIElementRef of = (__bridge AXUIElementRef)element;
+                    id value = Read(of, @"AXValue");
+                    if (![value isKindOfClass:NSString.class]) continue;
+                    NSDictionary *line = @{@"id": Read(of, @"AXIdentifier") ?: @"", @"value": value};
+                    NSString *key = [NSString stringWithFormat:@"%@\n%@", line[@"id"], value];
+                    if ([seen containsObject:key]) continue;
+                    [seen addObject:key];
+                    printf("%s\n", [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:line options:0 error:nil] encoding:NSUTF8StringEncoding].UTF8String);
+                    fflush(stdout);
+                }
+            }
         }
         if (argc != 3 || strcmp(argv[1], "watch")) return 2;
         pid_t pid = atoi(argv[2]);

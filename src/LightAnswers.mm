@@ -747,7 +747,7 @@ static NSDictionary *OpenCell(const AXBPlace &place, CALayer *layer, NSDictionar
     NSString *drawn = AXBDrawnBlank(editor) ? @"" : Drawn(editor), *key = [cell[@"identifier"] lastPathComponent];
     BOOL secure = DrawsMarks(drawn);
     for (NSDictionary *column in info[@"columns"])
-        if ([AXBIdentifierSegment(column[@"key"]) isEqual:key]) secure |= NamesPassword(@{@"label": column[@"header"]}, column[@"key"]);
+        if ([AXBIdentifierSegment(column[@"key"]) isEqual:key]) secure |= NamesPassword(@{@"label": column[@"header"], @"protected": column[@"protected"] ?: @NO}, column[@"key"]);
     if (secure) cell[@"secure"] = @YES;
     else {
         NSString *undrawn = nil, *whole = EditorText(place.window, drawn, nil, &undrawn);
