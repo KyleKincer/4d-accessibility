@@ -12,6 +12,9 @@ NSString *AXBValidateGridPage(id page);
 NSString *AXBValidateGridPageForDescriptor(NSDictionary *page, NSDictionary *descriptor);
 BOOL AXBGridRowAllowsEditing(NSDictionary *descriptor, NSString *row);
 BOOL AXBGridRowAllowsSelection(NSDictionary *descriptor, NSString *row);
+// Where a row of a layout with uniformRows is, [top, height]. With shownRows, the rows on screen are
+// where it says, and those before and after follow from its ends at the uniform height.
+NSArray *AXBGridUniformRow(NSDictionary *layout, NSUInteger row);
 BOOL AXBGridSelectionKnown(NSDictionary *descriptor);
 BOOL AXBGridRowIsGroup(NSDictionary *descriptor, NSString *row);
 BOOL AXBGridRowAllowsDisclosure(NSDictionary *descriptor, NSString *row);

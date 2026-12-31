@@ -4,7 +4,7 @@
 var $node; $columnsByID; $column; $known; $positions; $frames; $headers; $rowFrames; $descriptor; $item; $cell; $editor; $metadata : Object
 var $rows; $columns; $selected; $visible; $rowLayout; $columnLayout; $bindings; $allKeys : Collection
 var $handle; $keys; $previous : Pointer
-var $area; $error; $count; $columnCount; $row; $i; $number; $originX; $originY; $locked; $keyColumn; $entryRow; $entryColumn; $display; $entry; $kind; $visibleIndex; $first; $table; $places; $gone; $lastRow : Integer
+var $area; $error; $count; $columnCount; $row; $i; $number; $originX; $originY; $locked; $keyColumn; $entryRow; $entryColumn; $display; $entry; $kind; $visibleIndex; $first; $table; $places; $gone; $lastRow; $shownFirst : Integer
 var $left; $top; $width; $height; $scrollTop; $scrollLeft; $offset; $columnLeft; $columnWidth; $rowTop; $rowHeight; $headerHeight; $lockedRight; $x; $y; $right; $bottom; $layoutHeight : Real
 var $name; $key; $id; $label; $orderState; $format : Text
 var $rebound; $typed; $editable; $checkbox; $focusable; $positional; $calculated; $fallbackEmpty; $secret; $uniform; $compact; $changed; $shown; $fields; $field : Boolean
@@ -381,7 +381,7 @@ If ($positional & ($state.compactRows=True) & ($count>0))
   $first:=1
  End if
  // Rows of one height, as nearly all lists have, are exact everywhere. Otherwise a short list is
- // read row by row below, and in a long one the frames of rows off screen are estimated.
+ // read row by row below, and in a long one only the frames of rows off screen are estimated.
  $rowHeight:=AL_GetRowRealProperty($area; 1; ALP_Row_Height)
  $uniform:=($gone=0) & ($rowHeight>0) & (AL_GetRowRealProperty($area; $count; ALP_Row_RowOffset)=(($count-1)*$rowHeight)) & (AL_GetRowRealProperty($area; $count; ALP_Row_Height)=$rowHeight)
  $row:=$first
@@ -483,6 +483,10 @@ For ($row; $first; $count)
   If ($rowTop>=($top+$height))
    break
   End if
+  If ($rowLayout.length=0)
+   $shownFirst:=Num($key)-1
+  End if
+  $rowLayout.push(New collection($rowTop; $rowHeight))
  Else
   $rows.push($key)
   $rowLayout.push(New collection($rowTop; $rowHeight))
@@ -522,6 +526,9 @@ $descriptor:=New object("generation"; $state.generation; "order"; $state.order; 
 If ($columns.length>0)
  If ($compact)
   $descriptor.layout:=New object("uniformRows"; New collection($top-$scrollTop; $layoutHeight); "columns"; $columnLayout)
+  If (Not($uniform) & ($rowLayout.length>0))
+   $descriptor.layout.shownRows:=New object("first"; $shownFirst; "extents"; $rowLayout)
+  End if
  Else
   $descriptor.layout:=New object("rows"; $rowLayout; "columns"; $columnLayout)
  End if

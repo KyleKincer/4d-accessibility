@@ -41,6 +41,15 @@ BOOL AXBGridRowAllowsSelection(NSDictionary *descriptor, NSString *row) {
     return ![descriptor[@"unselectable"] containsObject:row] &&
         (descriptor[@"uneditable"] || ![descriptor[@"disabled"] containsObject:row]);
 }
+NSArray *AXBGridUniformRow(NSDictionary *layout, NSUInteger row) {
+    double top = [layout[@"uniformRows"][0] doubleValue], height = [layout[@"uniformRows"][1] doubleValue];
+    NSArray *extents = layout[@"shownRows"][@"extents"];
+    if (!extents.count) return @[@(top + height * row), @(height)];
+    NSUInteger first = [layout[@"shownRows"][@"first"] unsignedIntegerValue], after = first + extents.count;
+    if (row >= first && row < after) return extents[row - first];
+    if (row < first) return @[@([extents[0][0] doubleValue] - height * (first - row)), @(height)];
+    return @[@([extents.lastObject[0] doubleValue] + [extents.lastObject[1] doubleValue] + height * (row - after)), @(height)];
+}
 BOOL AXBGridSelectionKnown(NSDictionary *descriptor) {
     return !descriptor[@"selectionKnown"] || [descriptor[@"selectionKnown"] boolValue];
 }
@@ -215,6 +224,17 @@ NSString *AXBValidateGrid(id descriptor) {
             for (id number in uniform) if (![number isKindOfClass:NSNumber.class] || Bool(number) || !std::isfinite([number doubleValue]) || fabs([number doubleValue]) > 1000000000) return @"invalid grid layout coordinate";
             if ([uniform[1] doubleValue] <= 0) return @"invalid grid layout size";
             if (fabs([uniform[0] doubleValue] + [uniform[1] doubleValue] * [descriptor[@"rows"] count]) > 1000000000) return @"invalid grid layout coordinate";
+        }
+        // Of rows of several heights, those on screen: their index from 0 and each one's [top, height].
+        id shown = layout[@"shownRows"];
+        if (shown) {
+            if (!uniform || ![shown isKindOfClass:NSDictionary.class] || !Integer(shown[@"first"]) || ![shown[@"extents"] isKindOfClass:NSArray.class] ||
+                [shown[@"first"] unsignedIntegerValue] + [shown[@"extents"] count] > [descriptor[@"rows"] count]) return @"invalid shown grid rows";
+            for (id extent in shown[@"extents"]) {
+                if (![extent isKindOfClass:NSArray.class] || [extent count] != 2) return @"invalid shown grid rows";
+                for (id number in extent) if (![number isKindOfClass:NSNumber.class] || Bool(number) || !std::isfinite([number doubleValue]) || fabs([number doubleValue]) > 1000000000) return @"invalid shown grid rows";
+                if ([extent[1] doubleValue] <= 0) return @"invalid shown grid rows";
+            }
         }
         for (NSString *axis in uniform ? @[@"columns"] : @[@"rows", @"columns"]) {
             id extents = layout[axis];

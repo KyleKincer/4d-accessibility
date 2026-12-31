@@ -430,6 +430,20 @@ def run(project, compiled, rows, arch, report):
         check(value(table.cell(NOTE - 1, 3)) == "Note 4", "its neighbours keep their own values")
         do('GOTO OBJECT(*; "Note")')
 
+        # Rows of different heights, first and further down, then a layout whose cells the bridge cannot tell apart surely.
+        state, table, places = compare("rows of different heights", "AL_SetAreaRealProperty(Form.area; ALP_Area_ScrollLeft; 0)", "AL_SetAreaLongProperty(Form.area; ALP_Area_NumRowLines; 0)", "AL_SetColumnLongProperty(Form.area; 1; ALP_Column_CalcHeight; 1)", "AL_SetRowRealProperty(Form.area; 2; ALP_Row_Size; 26)",
+                                       "AL_SetRowRealProperty(Form.area; 5; ALP_Row_Size; 20)", "AL_SetAreaLongProperty(Form.area; ALP_Area_UpdateData; 0)")
+        heights = {table.cell(0, places[i["row"]] - 1).read("AXSize")[1] for i in state["shown"][:5]}
+        check(len(heights) > 1, "AreaList drew those rows at different heights", list(heights))
+        under_pointer("cells of rows of different heights lie where AreaList finds them", state, table, places, [(1, 1), (2, 0), (3, 3)])
+        state, table, places = compare("scrolled past rows of different heights", f"AL_SetRowRealProperty(Form.area; {rows // 2 + 1}; ALP_Row_Size; 26)",
+                                       "AL_SetAreaLongProperty(Form.area; ALP_Area_UpdateData; 0)", f"AL_SetRowLongProperty(Form.area; {rows // 2}; ALP_Row_ScrollTo; 0)")
+        under_pointer("those lie where AreaList finds them too", state, table, places, [(1, 1), (2, 0), (3, 3)])
+        do("AL_SetAreaLongProperty(Form.area; ALP_Area_Transposed; 1)", area=None)
+        whole = ax.wait_for(lambda: (t := window.find("/Lines")) and not t.count("AXRows") and t, "A transposed list kept its rows", timeout=15)
+        check(whole.read("AXRole") == "AXTable" and not whole.read("AXChildren"), "a transposed list is named as one table, with no guessed cells")
+        do("AL_SetAreaLongProperty(Form.area; ALP_Area_Transposed; 0)", area=None)
+
         # The list of fields: rows on screen from AreaList's cache, others not read.
         cards_table = window.find("/Cards")
         check(cards["rows"] == 80 and cards_table is not None and cards_table.count("AXRows") == 80, "the list of fields counts its records", cards["rows"])
