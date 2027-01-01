@@ -109,15 +109,37 @@ static void ExpectedRowTests(void) {
     Check([[model publishedRow:first][@"edited"] isEqual:@[@"column-0"]], "a row typed into says which column until it is read again");
     [session exchange:@{@"snapshot": Snapshot(grid, 3), @"gridPages": @[page]} now:0.6];
     Check(![model publishedRow:first][@"edited"], "a row read since its edit is compared whole again");
+    // Nobody asks for the row from here on, and a page is on its way when the edit ends.
+    [model cellForRow:first column:@"column-0" now:2];
+    Check([[session exchange:@{@"snapshot": Snapshot(grid, 3)} now:2][@"gridRequests"] count] == 1, "a stale page is asked for");
+    grid[@"focused"] = @{@"row": first, @"column": @"column-0", @"value": @"typed", @"selection": @[@0, @0]};
+    [session exchange:@{@"snapshot": Snapshot(grid, 4)} now:2.1];
+    [model acceptPage:page now:2.1];
+    Check(![[session exchange:@{@"snapshot": Snapshot(grid, 4)} now:2.15][@"gridRequests"] count], "a row is not read over and over while its editor is open");
+    [model cellForRow:first column:@"column-0" now:2.7]; [model takeRequestsAtTime:2.7];
+    [grid removeObjectForKey:@"focused"];
+    [model noteEditOfRow:first column:@"column-0" ended:YES now:3];
+    [model acceptPage:page now:3];
+    Check([[model publishedRow:first][@"edited"] count] == 1, "a page asked for before an edit ended does not show it");
+    reply = [session exchange:@{@"snapshot": Snapshot(grid, 5)} now:3];
+    Check([reply[@"gridRequests"] count] == 1, "a page already on its way does not cancel reading an edited row again");
+    [session exchange:@{@"snapshot": Snapshot(grid, 5), @"gridPages": @[page]} now:3.1];
+    Check(![model publishedRow:first][@"edited"], "an edited row is compared whole again though no client read it");
+    [model noteEditOfRow:first column:@"column-0" ended:YES now:3.8];
+    [model takeRequestsAtTime:3.3]; [model acceptPage:page now:3.4];
+    Check([[model publishedRow:first][@"edited"] count] == 1, "a row read before a menu's choice has settled still counts as edited");
+    Check(![[model takeRequestsAtTime:3.7] count] && [[model takeRequestsAtTime:3.8] count] == 1, "it is read once more when the choice has settled");
+    [model acceptPage:page now:3.9];
+    Check(![model publishedRow:first][@"edited"] && ![[model takeRequestsAtTime:4] count], "and then no more");
     NSString *seen = page[@"rows"][0][@"cells"][0][@"value"];
     grid[@"order"] = @2; grid[@"columns"][0][@"label"] = @"Sorted";
-    [session exchange:@{@"snapshot": Snapshot(grid, 4)} now:0.7];
+    [session exchange:@{@"snapshot": Snapshot(grid, 6)} now:4.5];
     Check(![model cachedCellForRow:first column:@"column-0"] && [[model publishedRow:first][@"cells"][@"column-0"][@"value"] isEqual:seen],
           "after a new order, a row not read again still says what a client last saw");
-    request = [model takeRequestsAtTime:0.7].firstObject;
-    if (!request) { [model cellForRow:first column:@"column-0" now:0.7]; request = [model takeRequestsAtTime:0.7].firstObject; }
+    request = [model takeRequestsAtTime:4.5].firstObject;
+    if (!request) { [model cellForRow:first column:@"column-0" now:4.5]; request = [model takeRequestsAtTime:4.5].firstObject; }
     page = Copy(Page(request, grid)); page[@"rows"][0][@"cells"][0][@"value"] = @"another record";
-    [model acceptPage:page now:0.8];
+    [model acceptPage:page now:4.6];
     Check([[model publishedRow:first][@"cells"][@"column-0"][@"value"] isEqual:@"another record"], "what is read after a new order replaces it");
 }
 static void OutlineTests(void) {

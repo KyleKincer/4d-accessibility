@@ -70,6 +70,13 @@ Grid values and cell permissions load on demand. Before editing a cell you expec
 
 Read a row again before acting on it if the list may have changed since. Once the new row has been published, its place is taken to mean the new record. Two rows that show the same text cannot be told apart.
 
+The comparison has limits. In each of these, an action goes by place, so check the result:
+
+- **A row nobody has read.** There is nothing to compare it with.
+- **More than 32 rows selected at once.** Of the rows a selection adds, the first 32 whose values have been read are compared. If one of those has changed, nothing is selected.
+- **A row just edited.** Until the bridge has read it again, a moment after the edit, one unchanged value in the row is enough, because the application can work out the others again.
+- **A row of database fields off screen in an AreaList.** Comparing it would load its record.
+
 Read `root.read("AXHelp")` before and after the action. Queued/waiting messages mean the application has not finished. A previous completed receipt can still be present immediately after sending another request. Use the expected control/model change as the completion check, and inspect failures before retrying. A rejected receipt does not prove rollback. For action/receipt correlation during deeper diagnosis, inspect `AXB_FormRoots[String(Current form window)].context.receipt` from the root's existing debugger context, for any root type; otherwise use the standard `AXHelp` receipt and resulting UI state.
 
 This recipe exercises standard AX actions. It does not validate VoiceOver speech, keyboard order, native validation or business results by itself. Continue with [the scenario checks](VERIFY.md#scenario-checks).

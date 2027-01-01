@@ -547,6 +547,7 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
     NSDictionary *_controlInputState;
     NSDictionary *_controlInputResult;
     BOOL _controlMenuOpened;
+    NSDictionary *_menuCell;  // The list cell whose menu is open: {node, row, column}.
     BOOL _claimed;
     uint64_t _claimedSignificant, _claimedMinor;
     NSTimeInterval _claimedAt;
@@ -711,10 +712,18 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
         if (!_active || !_delivered || ![_pending[@"id"] isEqual:action] || ![_controlInput[@"action"] isEqual:action] ||
             ![_pending[@"operation"] isEqual:@"gridPress"] || ![_pending[@"value"][@"expectedCell"][@"role"] isEqual:@"popup"]) return;
         _controlMenuOpened = YES;
+        _menuCell = @{@"node": _pending[@"node"], @"row": _pending[@"value"][@"row"], @"column": _pending[@"value"][@"column"]};
         // The verified native menu is already open. Mouse-down can keep
         // tracking until the user chooses or cancels, while 4D continues
         // polling. Acknowledge opening now, before that tracking call returns.
         _controlInputResult = @{@"action": action, @"accepted": @YES, @"menuOpened": @YES};
+    }
+}
+- (void)noteMenuEndedAt:(NSTimeInterval)now {
+    @synchronized(self) {
+        // The application's own handlers run after the menu closes: allow them a moment.
+        if (_menuCell) [_grids[_menuCell[@"node"]] noteEditOfRow:_menuCell[@"row"] column:_menuCell[@"column"] ended:YES now:now + 0.3];
+        _menuCell = nil;
     }
 }
 - (BOOL)canPostEditorInput:(NSDictionary *)input {
@@ -999,10 +1008,10 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
     AXBGrid *grid = _grids[_pending[@"node"]];
     if (!grid || ![_pending[@"operation"] hasPrefix:@"grid"]) return;
     if (!completed) for (NSString *row in _pending[@"expectedRows"]) [grid expireRow:row];
-    else if ([@[@"gridPress", @"gridSetValue", @"gridReplaceSelection"] containsObject:_pending[@"operation"]])
-        // An opened menu changes its cell only once a choice is made.
-        [grid noteEditOfRow:_pending[@"value"][@"row"] column:_pending[@"value"][@"column"] ended:YES
-                        now:now + ([_pending[@"value"][@"expectedCell"][@"role"] isEqual:@"popup"] ? 5 : 0)];
+    // An opened menu changes its cell only once a choice is made: see noteMenuEndedAt:.
+    else if ([@[@"gridPress", @"gridSetValue", @"gridReplaceSelection"] containsObject:_pending[@"operation"]] &&
+             ![_pending[@"value"][@"expectedCell"][@"role"] isEqual:@"popup"])
+        [grid noteEditOfRow:_pending[@"value"][@"row"] column:_pending[@"value"][@"column"] ended:YES now:now];
 }
 - (void)startAction:(NSDictionary *)action gridValue:(NSDictionary *)gridValue now:(NSTimeInterval)now {
     _pending = action;

@@ -1493,7 +1493,10 @@ static void ScheduleRefresh(AXBSession *session, void *nativeWindow) {
                 }],
                 [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *notification) {
                     if (weakView.menuFocus == notification.object) [weakView restoreNativeFocus];
-                    if (weakView.adoptedMenu == notification.object) [weakView restorePopupMenu];
+                    if (weakView.adoptedMenu == notification.object) {
+                        [weakView.session noteMenuEndedAt:Now()];
+                        [weakView restorePopupMenu];
+                    }
                 }]];
             @synchronized(registryLock) { bindings[session.identifier][@"state"] = @"attached"; }
         }

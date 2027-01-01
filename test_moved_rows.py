@@ -6,7 +6,9 @@ a client at once acts on a row it read before: selects it, presses it, opens a c
 ticks a checkbox. Nothing may change, the row must be read again, and the same request on the row
 read again must work the first time. On a list that has not changed, the same actions must all work:
 on rows that look the same, beside a calculated column and on a row just edited. In a list with
-configured keys, an action reaches the record read or nothing.
+configured keys, an action reaches the record read or nothing. A row edited earlier, or whose menu
+was opened, is compared whole once it has been read again. The comparison's limits are checked too:
+a row nobody read, and the rows a selection adds after its first 32, are acted on by place.
 
     python3 test_moved_rows.py --server "/Applications/4D/4D Server.app" --run [--kind lbarray]
 """
@@ -22,11 +24,12 @@ import test_alp_password as base
 from test_alp_password import ax, wait_for_start, wake
 
 ROWS = 40
-# Columns: number, name (typed into), done (a checkbox), same (one text in every row), calculated.
+# Columns: number, name (typed into), done (a checkbox), same (one text in every row), calculated,
+# and in a list box of arrays flag (a pop-up menu).
 ALP, BOXES = ("alparray", "alpfields", "alpkeyed"), ("lbarray", "lbcollection", "lbentity", "lbselection", "lbkeyed")
 EDITED = ("alparray", "alpkeyed", "lbarray", "lbcollection", "lbkeyed")
 KEYED = ("alpkeyed", "lbkeyed")
-ARRAYS = {"aNumber": "LONGINT", "aName": "TEXT", "aDone": "BOOLEAN", "aSame": "TEXT", "aCalc": "TEXT", "aId": "TEXT", "aSel": "BOOLEAN"}
+ARRAYS = {"aNumber": "LONGINT", "aName": "TEXT", "aDone": "BOOLEAN", "aSame": "TEXT", "aCalc": "TEXT", "aId": "TEXT", "aSel": "BOOLEAN", "aFlag": "BOOLEAN"}
 STARTUP = """var $i; $window : Integer
 ON ERR CALL("PwError")
 TRUNCATE TABLE([Card])
@@ -58,6 +61,7 @@ SELECTION TO ARRAY([Card]number; aNumber; [Card]name; aName; [Card]done; aDone; 
 ARRAY TEXT(aId; Size of array(aKeys))
 ARRAY TEXT(aCalc; Size of array(aKeys))
 ARRAY BOOLEAN(aSel; Size of array(aKeys))
+ARRAY BOOLEAN(aFlag; Size of array(aKeys))
 var $i : Integer
 For ($i; 1; Size of array(aKeys))
  aId{$i}:="id"+String(aKeys{$i})
@@ -70,9 +74,9 @@ Case of
  : ((Form.kind="alparray") | (Form.kind="alpkeyed") | (Form.kind="lbarray") | (Form.kind="lbkeyed"))
   Form.down:=Not(Form.down)
   If (Form.down)
-   SORT ARRAY(aKeys; aNumber; aName; aDone; aSame; aCalc; aId; aSel; <)
+   SORT ARRAY(aKeys; aNumber; aName; aDone; aSame; aCalc; aId; aSel; aFlag; <)
   Else
-   SORT ARRAY(aKeys; aNumber; aName; aDone; aSame; aCalc; aId; aSel; >)
+   SORT ARRAY(aKeys; aNumber; aName; aDone; aSame; aCalc; aId; aSel; aFlag; >)
   End if
  : (Form.kind="lbcollection")
   Form.rows:=Form.rows.reverse()
@@ -93,6 +97,33 @@ End if
 """,
     # A sort by header moves the arrays the list shows; the record keys follow from one of them.
     "Resync": "var $i : Integer\nFor ($i; 1; Size of array(aKeys))\n aKeys{$i}:=Num(aId{$i})\nEnd for\n",
+    # Two records change places, and no other row moves.
+    "Swap": """#DECLARE($a : Integer; $b : Integer)
+var $key; $number : Integer
+var $name; $calc; $id : Text
+var $done : Boolean
+$key:=aKeys{$a}
+$number:=aNumber{$a}
+$name:=aName{$a}
+$calc:=aCalc{$a}
+$id:=aId{$a}
+$done:=aDone{$a}
+aKeys{$a}:=aKeys{$b}
+aNumber{$a}:=aNumber{$b}
+aName{$a}:=aName{$b}
+aCalc{$a}:=aCalc{$b}
+aId{$a}:=aId{$b}
+aDone{$a}:=aDone{$b}
+aKeys{$b}:=$key
+aNumber{$b}:=$number
+aName{$b}:=$name
+aCalc{$b}:=$calc
+aId{$b}:=$id
+aDone{$b}:=$done
+If (Position("alp"; Form.kind)=1)
+ AL_SetAreaLongProperty(Form.area; ALP_Area_UpdateData; 0)
+End if
+""",
     "Clear": """var $e : Integer
 ARRAY LONGINT($none; 0)
 If (Position("alp"; Form.kind)=1)
@@ -122,7 +153,7 @@ var $item : Object
 var $saved : Text
 ARRAY LONGINT($sel; 0)
 ARRAY LONGINT($k; 0)
-$f:=New object("selected"; New collection; "names"; New object; "done"; New object; "order"; New collection; "calls"; calls; "editing"; False; "text"; "")
+$f:=New object("selected"; New collection; "names"; New object; "done"; New object; "flags"; New object; "order"; New collection; "calls"; calls; "editing"; False; "text"; "")
 If (Position("alp"; Form.kind)=1)
  $f.editing:=AL_GetAreaLongProperty(Form.area; ALP_Area_EntryInProgress)=1
  If ($f.editing)
@@ -142,6 +173,7 @@ Case of
    $f.order.push(aKeys{$i})
    $f.names[String(aKeys{$i})]:=aName{$i}
    $f.done[String(aKeys{$i})]:=aDone{$i}
+   $f.flags[String(aKeys{$i})]:=aFlag{$i}
    If (Position("lb"; Form.kind)=1)
     If (aSel{$i})
      $f.selected.push(aKeys{$i})
@@ -180,7 +212,7 @@ Case of
   End if
 End case
 """,
-    "Compiler_Moved": "ARRAY LONGINT(aKeys; 0)\nC_LONGINT(calls)\nC_BOOLEAN(Load; $1)\nC_OBJECT(Facts; $0)\nC_LONGINT(Calculate; $1; $2; $3; $5; $6)\nC_POINTER(Calculate; $4)\n",
+    "Compiler_Moved": "ARRAY LONGINT(aKeys; 0)\nC_LONGINT(calls)\nC_BOOLEAN(Load; $1)\nC_LONGINT(Swap; $1; $2)\nC_OBJECT(Facts; $0)\nC_LONGINT(Calculate; $1; $2; $3; $5; $6)\nC_POINTER(Calculate; $4)\n",
 }
 CONFIGURE = {
     "lbkeyed": 'New object("kind"; "array"; "keyColumn"; "ColId")',
@@ -241,17 +273,19 @@ def load_area(kind):
             lines.append(f'$error:=AL_SetArraysNam(Form.area; {i}; 1; "a{name.capitalize()}")')
         lines += [f'AL_SetColumnTextProperty(Form.area; {i}; ALP_Column_HeaderText; "{name.capitalize()}")', f"AL_SetColumnRealProperty(Form.area; {i}; ALP_Column_Width; 90)",
                   f"AL_SetColumnLongProperty(Form.area; {i}; ALP_Column_Enterable; {int(name in ('name', 'done') and not fields)})"]
-    lines += ["AL_SetColumnLongProperty(Form.area; 3; ALP_Column_DisplayControl; 0)", "AL_SetAreaLongProperty(Form.area; ALP_Area_SelNone; 1)", "AL_SetAreaLongProperty(Form.area; ALP_Area_EntryClick; 2)"]
+    lines += ["AL_SetColumnLongProperty(Form.area; 3; ALP_Column_DisplayControl; 0)", "AL_SetAreaLongProperty(Form.area; ALP_Area_SelNone; 1)", "AL_SetAreaLongProperty(Form.area; ALP_Area_SelMultiple; 1)", "AL_SetAreaLongProperty(Form.area; ALP_Area_EntryClick; 2)"]
     return "".join(f"  {line}\n" for line in lines)
 
 
 def listbox(kind):
     source = {"lbcollection": "This.{}", "lbentity": "This.{}", "lbselection": "[Card]{}"}.get(kind)
-    names = ["number", "name", "done", "same"] + (["calc"] if kind in ("lbarray", "lbkeyed", "lbcollection") else []) + (["id"] if kind in ("lbarray", "lbkeyed") else [])
+    names = ["number", "name", "done", "same"] + (["calc"] if kind in ("lbarray", "lbkeyed", "lbcollection") else []) + (["id", "flag"] if kind in ("lbarray", "lbkeyed") else [])
     columns = []
     for name in names:
         column = {"name": f"Col{name.capitalize()}", "dataSource": source.format(name) if source else f"a{name.capitalize()}", "width": 90, "enterable": name in ("name", "done") and kind in EDITED,
                   "header": {"name": f"Head{name.capitalize()}", "text": name.capitalize()}}
+        if name == "flag":
+            column |= {"enterable": True, "dataSourceTypeHint": "boolean", "controlType": "popup", "booleanFormat": "Yes;No"}
         if name == "done":
             column |= {"dataSourceTypeHint": "boolean", "controlType": "checkbox"}
         columns.append(column)
@@ -273,8 +307,8 @@ def catalog():
             f'<table name="Card" uuid="{table}" id="1">{body}<primary_key field_name="key" field_uuid="{ids["key"]}"/></table></base>\n')
 
 
-def run(project, compiled, kind, results):
-    label, resources, serial = f"{kind} {'compiled' if compiled else 'interpreted'}", base.FIXTURE / "Resources", [0]
+def run(project, compiled, kind, results, arch="arm64"):
+    label, resources, serial = f"{kind} {'compiled' if compiled else 'interpreted'}{' Rosetta' if arch == 'x86_64' else ''}", base.FIXTURE / "Resources", [0]
     for path in [*resources.glob("*.json"), *resources.glob("*.tmp")]:
         path.unlink()
 
@@ -301,7 +335,7 @@ def run(project, compiled, kind, results):
         return load("reply.json")["facts"]
 
     data = base.FIXTURE / "synthetic.4dd"
-    process = base.launch(project, compiled, data=("--data", str(data), *([] if data.exists() else ["--create-data"])))
+    process = base.launch(project, compiled, arch, data=("--data", str(data), *([] if data.exists() else ["--create-data"])))
     try:
         app = ax.application(process.pid)
         ax.wait_for(lambda: app.read("AXWindows"), "4D opened no window", timeout=120)
@@ -365,6 +399,15 @@ def run(project, compiled, kind, results):
                 time.sleep(0.05)
             return None, facts
 
+        # Nobody has read rows 17 to 32 yet, so there is nothing to compare: the action goes by place.
+        if kind not in KEYED:
+            do("Turn")
+            time.sleep(1.5)
+            facts = do()
+            select(23)
+            reached = worked(lambda f: f["selected"] == [facts["order"][23]])
+            check(reached[0] is not None, "a row nobody read is selected by place", reached[1]["selected"])
+            do("Turn")
         names = ("select", "press") + (("open", "set", "tick") if kind in EDITED else ())
         # An unchanged list: every action works, asked once.
         for name in names:
@@ -428,6 +471,59 @@ def run(project, compiled, kind, results):
                 check(again < 2, f"moved list: the row is read again within 2 s ({again} s)")
                 retry, done = outcome(row, want[row], after)[name]
                 check(retry() == 0 and worked(done)[0] is not None, f"moved list: {name} works the first time on the row read again", do()["selected"])
+        if kind in EDITED and kind not in KEYED:
+            # A row edited earlier and read again since. What replaces it has one value in common with it.
+            def menu():
+                found = [e for e in table().cell(titles.index("Flag"), 2).read("AXChildren")[0].read("AXChildren") or [] if isinstance(e, ax.Element)]
+                return found and found[0]
+
+            for name in ("set", "tick") + (("menu",) if kind == "lbarray" else ()):
+                for reads in (True, False):
+                    before = fresh()
+                    key = str(before["order"][2])
+                    if name == "menu":
+                        control = table().cell(titles.index("Flag"), 2).read("AXChildren")[0]
+                        old = control.read("AXValue")
+                        control.press()
+                        choices = ax.wait_for(menu, "The menu did not open", timeout=5)
+                        time.sleep(1)
+                        next(e for e in choices.read("AXChildren") if isinstance(e, ax.Element) and e.read("AXTitle") != old).press()
+                        done = lambda f: f["flags"][key] != before["flags"][key]
+                    else:
+                        act, done = outcome(2, before["order"][2], before)[name]
+                        act()
+                    check(worked(done)[0] is not None, f"edited row: {name} works")
+                    do("Leave")
+                    if reads:
+                        now = lambda: {"set": lambda: text(2, "name") == "Changed", "tick": lambda: int(table().cell(place["done"], 2).read("AXChildren")[0].read("AXValue")) == int(not before["done"][key]),
+                                       "menu": lambda: table().cell(titles.index("Flag"), 2).read("AXChildren")[0].read("AXValue") != old}[name]()
+                        ax.wait_for(now, "The edited row was not read again", timeout=10)
+                    time.sleep(1.5)  # Without reading: the bridge itself must read the row again.
+                    do("Clear")  # Opening a cell of a list box also selects its row.
+                    time.sleep(0.5)
+                    do("Turn")
+                    select(2)
+                    time.sleep(1.5)
+                    after = do()
+                    check(after["order"] == before["order"][::-1] and not after["selected"],
+                          f"edited row ({name}), {'read again' if reads else 'not read by the client'}, then another record there: selecting it changes nothing", after["selected"])
+        if kind in ("alparray", "lbarray"):
+            # Of a selection of many rows, the first 32 it adds are compared.
+            for spot, compared in ((32, True), (33, False)):
+                before = fresh()
+                for row in range(ROWS):
+                    ax.wait_for(lambda: text(row, "number") == str(number(before["order"][row])), "A row was not read", timeout=10)
+                current = table()
+                rows = current.slice("AXRows", 0, 38)
+                do(f"Swap({spot}; 40)")
+                current.set_elements("AXSelectedRows", rows)
+                if compared:
+                    time.sleep(2)
+                    check(not do()["selected"], "38 rows selected, the 32nd now another record: nothing changes", do()["selected"])
+                else:
+                    now = do()["order"][:38]
+                    check(worked(lambda f: sorted(f["selected"]) == sorted(now))[0] is not None and before["order"][39] in now, "38 rows selected, the 33rd now another record: selected by place", do()["selected"])
+                do(f"Swap({spot}; 40)")
         if kind == "lbarray":
             # A sort by header also changes the header, so the values read before it are dropped at once: a
             # client can act while the row says only that it is loading.
@@ -457,6 +553,7 @@ def main():
     parser.add_argument("--area-list-plugin", type=Path, default=find_alp_plugin())
     parser.add_argument("--kind", choices=ALP + BOXES, action="append", help="default: all")
     parser.add_argument("--mode", choices=("interpreted", "compiled"), action="append", help="default: both")
+    parser.add_argument("--intel", action="store_true", help="Run 4D under Rosetta")
     parser.add_argument("--kit", type=Path, help="Run a released kit's packages instead of build/")
     args = parser.parse_args()
     if not args.run or not ax.trusted() or not args.area_list_plugin:
@@ -474,7 +571,7 @@ def main():
         project = base.prepare(args.server.resolve(), args.area_list_plugin.resolve(), package("AccessibilityBridge.bundle"), [package("AccessibilityBridge.4dbase"), package("AccessibilityBridge_ALP.4dbase")],
                                False, arrays=ARRAYS, startup=STARTUP, form=FORM.replace("//KIND", kind).replace("//LOAD\n", load_area(kind) if kind in ALP else ""), objects=objects, catalog=catalog(), extra=extra)
         for mode in args.mode or ("interpreted", "compiled"):
-            run(project, mode == "compiled", kind, results)
+            run(project, mode == "compiled", kind, results, "x86_64" if args.intel else "arm64")
     (BUILD / "moved-rows-report.json").write_text(json.dumps(results, indent=2) + "\n")
     failed = [item for item in results if not item["passed"]]
     print("FAIL" if failed else "PASS", f"{len(results) - len(failed)} of {len(results)}")
