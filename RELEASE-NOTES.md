@@ -30,7 +30,7 @@
 
   The likely cause is that 4D handles the last keys after the bridge has looked. This has not been confirmed.
 - **If you write such a tool,** take the value you read as the field loses the focus, and only if `AXBValueComplete` is 1 then. Otherwise treat it as possibly partial. While someone is still typing, 1 means only that this is all the text so far: in the tests, half-typed scans had it too.
-- **A method that changes the entry:** in a list box on a selection of records, 4D keeps showing what was typed after a method corrects or clears the field, until it draws that row again. A tool hears that text, marked complete, though 4D stored something else. This happened for all 36 entries in each test. In array and collection list boxes, list subforms and ordinary fields, the typed text was not given as the field's last value. To know what was stored, read the record.
+- **A method that changes the entry:** in a list box on a selection of records, 4D keeps showing what was typed after a method corrects or clears the field, until it draws that row again. A tool hears that text, marked complete, though 4D stored something else. This happened for all 36 entries in each test. Before this change a tool was given the same text for 27 of the 36, never marked complete. In array and collection list boxes, list subforms and ordinary fields, the typed text was not given as the field's last value. To know what was stored, read the record.
 
 **A list column with the `%password` font no longer gives its text while the bridge is dormant**
 
