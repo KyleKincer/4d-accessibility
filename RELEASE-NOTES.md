@@ -1,3 +1,85 @@
+# 0.45.0, tools hear scans into table cells, every AreaList Pro area is in the tree, and passwords stay hidden
+
+**Tools hear fast typing and barcode scans, with a few exceptions**
+
+- This is for tools that watch 4D through accessibility without VoiceOver, while the bridge is dormant. They were told of changes ten times a second, so a scanner could fill a cell and leave it between two checks. The tool then heard part of the value, or nothing. Now it hears the finished value first, then where the focus went.
+- The bridge looks at the focused field when Tab, Return, Enter or a click arrives, and briefly after. It keeps nothing about the key, and does this only while a tool watches. For up to about 0.2 seconds after a cell closes, its element still answers with what was entered, as long as 4D shows that text there.
+- In a list subform, the field open for typing in a row is now the focused element, named by the title above its column. Before, only the list had the focus. This works on 4D 20.8 only.
+- A list of blank rows now names its open cell and its column titles.
+- There is nothing to configure.
+- Scans heard whole, 5 ms between keys, 4D 20.8, compiled, on one Mac:
+
+  | | Apple silicon, before | Apple silicon, 0.45.0 | Rosetta, before | Rosetta, 0.45.0 |
+  | --- | --- | --- | --- | --- |
+  | List cells, ended by Return | 0 of 48 | 48 of 48 | 0 of 48 | 48 of 48 |
+  | List cells, ended by Tab | 0 of 96 | 96 of 96 | 0 of 96 | 93 of 96 |
+  | Ordinary fields | 3 of 20 | 20 of 20 | 0 of 20 | 20 of 20 |
+
+  No value was given for the wrong cell. The lists were collection, array and selection list boxes and a list subform. "Before" is this version without the change. [Fast entry acceptance](test_fast_entry_fixture.py).
+- The three misses under Rosetta were in one run of eight scans sent with no pause between them. The text arrived, but was not marked as complete (`AXBValueComplete`). Scans half a second apart were all heard whole. In a later run on another Mac, all 164 were heard whole under Rosetta.
+- With a method that takes 120 ms for each entry, all 164 were heard whole on Apple silicon, and 162 under Rosetta. For the other two, both sent with no pause, the full text was never heard.
+- When every processor core is busy, some scans are still not heard whole. With eight busy processes on a Mac with eight cores, 164 scans a run, compiled, Apple silicon:
+
+  | | Before, one run | 0.45.0, two runs |
+  | --- | --- | --- |
+  | Heard whole and marked complete when the cell was left | 4 | 137 and 136 |
+  | Heard whole, but not when the cell was left | 6 | 0 and 0 |
+  | Text arrived, but never marked complete | 93 | 25 and 26 |
+  | Full text never heard | 61 | 2 and 2 |
+  | Given for the wrong cell | 0 | 0 and 0 |
+
+  The likely cause is that 4D handles the last keys after the bridge has looked. This has not been confirmed.
+- **If you write such a tool,** take the value you read as the field loses the focus, and only if `AXBValueComplete` is 1 then. Otherwise treat it as possibly partial. While someone is still typing, 1 means only that this is all the text so far: in the tests, half-typed scans had it too.
+- **A method that changes the entry:** in a list box on a selection of records, 4D keeps showing what was typed after a method corrects or clears the field, until it draws that row again. A tool hears that text, marked complete, though 4D stored something else. This happened for all 36 entries in each test. Before this change a tool was given the same text for 27 of the 36, never marked complete. In array and collection list boxes, list subforms and ordinary fields, the typed text was not given as the field's last value. To know what was stored, read the record.
+
+**A list column with the `%password` font no longer gives its text while the bridge is dormant**
+
+- An object or list column whose form definition has the `%password` font is now a secure text field with no value. 4D itself hides the text of a list column only when code sets that font, so what a tool gets here is less than what the screen shows. To let tools read such a column, use another font in the form.
+
+**Every AreaList Pro area is in the accessibility tree, without configuration**
+
+- An area without a grid configuration had cells only up to 2,000 rows. A longer one was missing, and so was one whose layout the adapter does not support. Now lists of up to 100,000 rows have their rows, columns, values as shown, checkbox states, selection and open editor.
+- A layout whose cells cannot be told apart surely, such as a transposed or hierarchical area, is one table with its name.
+- Reading an area runs none of your methods, scrolls nothing and selects nothing.
+- Cells are now in the right place when an area scrolls sideways by whole columns, AreaList's compatibility setting. In an interpreted project, reading a calculated column that AreaList had not drawn yet no longer opens the 4D debugger.
+- Without configured keys, a row's key is its place in the list, not its record. Configure keys where a client has to find the same record again. [AreaList grids](skills/4d-accessibility/references/AREALIST-GRIDS.md); [cell acceptance](test_alp_cells.py).
+
+**A form with an AreaList of database fields no longer opens a Runtime Error window**
+
+- With 0.42.1 to 0.44.1, 4D opened this window when VoiceOver, or another accessibility client, read a form that has an AreaList showing database fields:
+
+  > Error when executing the method "AXB_ALPGrid" at line number 244
+  > An array was expected or the type of the array was not appropriate.
+
+  It happens on forms with no bridge code, and an `ON ERR CALL` handler does not catch it. While the window is open the form's timer stops.
+- If you see it before you upgrade, press **Abort**. The window closes and the form runs on, but its fields may be missing for accessibility clients until it is opened again. **Continue** brings the error back.
+- With 0.42.1 to 0.44.1 the window opened for lists of up to 2,000 records. A longer list raised no error, but was missing.
+- An AreaList of database fields now has its rows and columns, and the values of the records on screen. Other rows say "Not read: this row is not on screen", because reading them would load records. Its cells are read only.
+- An AreaList that shows an entity selection or a collection is now one table with its name and no rows. These raised no error before, but were missing.
+- [AreaList source acceptance](test_alp_sources.py); [field list acceptance](test_alp_fields.py).
+
+**Text that AreaList Pro hides as a password is no longer published**
+
+- With 0.42.1 to 0.44.1, opening a cell for typing published its real text to accessibility clients when the password format `•` was set on the column, or as the area's default for the column's type. That covers the value, the selected text, the character count and the value-change notifications. Closed cells gave the length of the text. This happened while the bridge was active, on forms with and without a grid configuration. Light answers never held the text.
+- Those cells are now empty, open or closed, and a cell in an editable column is a secure text field. Row summaries leave the text out.
+- A cell whose format cannot be read is withheld. So is a cell whose own format replaces its column's password format, though AreaList shows that one.
+- A grid whose row keys come from a password column is now disabled, and its label says why: each row's identifier holds its key. Use another column for the keys.
+- [Password acceptance](test_alp_password.py).
+
+**Limits**
+
+- While the bridge is dormant, an AreaList Pro area is still named as a whole. Its cells, and scans into them, are not reported.
+- After a sort or a new selection, a list can be read as it was up to 1.2 seconds ago. In that time a row of more than eight columns can have its first eight values from one record and the rest from another. AreaList Pro areas and list boxes in 0.44.1 do the same.
+- An action on a row read before the change selects whatever is in that place now, and reports success, as in 0.44.1. Read the row again first.
+- In an AreaList of over 2,000 rows with hidden rows or rows of several heights, the places of rows off screen are estimates. Rows on screen are exact.
+- A calculated AreaList column has no value for a row AreaList has not drawn.
+- Other text changes are still checked ten times a second. A value that code puts in a field and replaces sooner than that can be missed.
+- After a watching tool quits, the timed check, and now the key check with it, runs until the focus and a value next change.
+- Fast entry was tested on 4D 20.8 only, and not with VoiceOver.
+- Reading a whole window while the bridge is active takes about 5% longer than with 0.44.1. On a window of 14,618 elements, six runs of each in turn on one Mac, compiled, Apple silicon, the median was 5.29 seconds (5.23 to 5.32), and 5.04 (4.95 to 5.12) with the published 0.44.1 kit. The cause is not known. The performance check for this release recorded a median of 7.07 seconds on that Mac, against a limit of 8. That did not repeat in the six runs. CPU while scrolling was 32.5% with both.
+
+Upgrade the plugin, component and host helpers together. Quit and reopen 4D: a running 4D keeps the old plugin.
+
 # 0.44.1, a press on a list cell no longer depends on timing, and one session for each form
 
 **A press on a cell in an editable column always opens its editor**
