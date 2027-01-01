@@ -54,7 +54,7 @@ Also, two rows that show the same text cannot be told apart. And once the new ro
 **Also seen while testing**
 
 - AreaList Pro 11.4.2 can crash 4D as a form opens with an AreaList that shows an entity selection. It happened on our test form with this version, with 0.45.0 and with no bridge installed. It did not happen with AreaList Pro 11.4.3 hf1.
-- Scrolling costs the same as with 0.45.0. In ten 30-second runs of each in turn, on one Mac, compiled, Apple silicon, both had a median of one pause over 100 ms, and a CPU use of 32.5%. An earlier comparison on another Mac, six runs of each, had a median of 6 pauses with this change and 4.5 without. That did not repeat.
+- Scrolling costs no more than with 0.45.0. In 16 runs of each in turn, 30 seconds a run, on one Mac, compiled, Apple silicon, 0.45.1 had 30 pauses over 100 ms in all and 0.45.0 had 41. An earlier comparison on another Mac, six runs of each, had a median of 6 pauses with this change and 4.5 without. That did not repeat.
 
 The limits listed under 0.44.1 below still apply, except where 0.45.0 or this version says otherwise.
 
