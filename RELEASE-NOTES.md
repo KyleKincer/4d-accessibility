@@ -1,3 +1,66 @@
+# 0.45.1, an action on a list row does nothing if the row has changed since it was read
+
+**An action no longer reaches another record after a sort or a new selection**
+
+- A list without configured keys names its rows by place. When a client read row 5, the list was then sorted or showed a new selection, and the client acted on row 5, the action reached whatever record was in row 5 by then. Earlier versions did this too.
+- Now 4D compares the row with the values last given for it, just before it acts. If they differ, nothing is done and the row is read again.
+- This covers selecting a row, pressing a cell, opening a cell for typing, setting a value and ticking a checkbox, in list boxes and AreaList Pro areas. There is nothing to configure.
+- Only the rows an action is for are compared, and only at the action. A row that was just edited is read once more after the edit.
+- How often an action sent right after the change selected a different record, in lists of 300 rows, interpreted and compiled together:
+
+  | | New selection, before | New selection, 0.45.1 | Sort, before | Sort, 0.45.1 |
+  | --- | --- | --- | --- | --- |
+  | AreaList, arrays | 40 of 40 | 0 of 40 | 9 of 40 | 0 of 40 |
+  | AreaList, fields | 40 of 40 | 0 of 40 | 7 of 40 | 0 of 40 |
+  | List box, arrays | 40 of 40 | 0 of 40 | 28 of 140 | 0 of 40 |
+  | List box, records | 40 of 40 | 0 of 40 | 0 of 40 | 0 of 40 |
+
+- [Moved row acceptance](test_moved_rows.py).
+
+**If you write a client: success means accepted, not done**
+
+- The accessibility call returns 0 when the action is accepted, before 4D carries it out. So it still returns 0 when the action is then refused because the row changed. Other refused actions did this already.
+- After each action, wait for its result: the table's `AXSelectedRows`, the open editor, or the cell's value. If it did not happen, read the row again, check that it is still the record you want, and repeat the action. [Actions](skills/4d-accessibility/references/AX-ACTIONS.md).
+- AreaList Pro selects its first row by itself after a sort. A request sent at that moment is dropped, and its call too has returned 0.
+
+**When an action still goes by place**
+
+Check the result of the action in these cases:
+
+- **A row nobody has read.** There is nothing to compare it with.
+- **More than 32 rows selected at once.** Of the rows a selection adds, the first 32 that have been read are compared. If one of those has changed, nothing is selected. The others are selected by place.
+- **A row just edited, for a moment.** Until the bridge has read the row again, one unchanged value in it is enough, because the application can work out the others again. The same holds while its editor is open. In 180 tries the latest that another record was selected was 0.46 seconds after an edit, and about 0.7 seconds after a cell's menu closed. A busy application can take longer.
+- **A row off screen in an AreaList of database fields.** Comparing it would load its record.
+- **A checkbox click, for a very short time.** The row is compared just before the click or the Space key is sent, and 4D receives that just after. A sort between the two is not caught. This is for list box checkboxes, and AreaList checkboxes that take the focus.
+- **List subforms, grouped list boxes and list screens** are not covered.
+
+Also, two rows that show the same text cannot be told apart. And once the new row has been published, its place means the new record.
+
+**Limits that remain from 0.45.0**
+
+- While the bridge is dormant, an AreaList Pro area is still named as a whole. Its cells, and scans into them, are not reported.
+- After a sort or a new selection, a list can be read as it was up to 1.2 seconds ago. In that time a row of more than eight columns can have its first eight values from one record and the rest from another.
+- In an AreaList of over 2,000 rows with hidden rows or rows of several heights, the places of rows off screen are estimates. Rows on screen are exact.
+- A calculated AreaList column has no value for a row AreaList has not drawn.
+- A barcode scan can be missed, or heard without being marked complete, when every processor core is busy. Under Rosetta this also happened now and then with scans sent with no pause between them.
+- In a list box on a selection of records, when a method changes what was entered, a tool hears the typed text, marked complete, though 4D stored something else. To know what was stored, read the record.
+- Other text changes are checked ten times a second. A value that code puts in a field and replaces sooner than that can be missed.
+- After a watching tool quits, the timed check and the key check run until the focus and a value next change.
+- Fast entry was tested on 4D 20.8 only, and not with VoiceOver.
+- In a list subform, the field open for typing in a row is the focused element on 4D 20.8 only.
+- An AreaList that shows an entity selection or a collection, or is transposed or hierarchical, is one table with its name and no rows.
+- Reading a whole window while the bridge is active takes about 5% longer than with 0.44.1. The cause is not known. 0.45.1 takes as long as 0.45.0: a median of 5.23 and 5.25 seconds for the same window, ten runs of each.
+
+**Also seen while testing**
+
+- AreaList Pro 11.4.2 can crash 4D as a form opens with an AreaList that shows an entity selection. It happened on our test form with this version, with 0.45.0 and with no bridge installed. It did not happen with AreaList Pro 11.4.3 hf1.
+- Scrolling costs no more than with 0.45.0. In 16 runs of each in turn, 30 seconds a run, on one Mac, compiled, Apple silicon, 0.45.1 had 30 pauses over 100 ms in all and 0.45.0 had 41. An earlier comparison on another Mac, six runs of each, had a median of 6 pauses with this change and 4.5 without. That did not repeat.
+- The number of those pauses depends on the Mac and the hour. On the Mac of the 16 runs, a first performance check had 5, 4 and 3 pauses, over the limit of 2, and was stopped. 0.45.0, run there in turn with 0.45.1 straight after, had a median of 4.5, and 0.45.1 had 2.5. The performance check for this release was then made whole on another Mac, where 0.45.0 was timed first and was within the limits for scrolling. Compare releases on the same Mac.
+
+The limits listed under 0.44.1 below still apply, except where 0.45.0 or this version says otherwise.
+
+Upgrade the plugin, component and host helpers together. Quit and reopen 4D: a running 4D keeps the old plugin.
+
 # 0.45.0, tools hear scans into table cells, every AreaList Pro area is in the tree, and passwords stay hidden
 
 **Tools hear fast typing and barcode scans, with a few exceptions**
