@@ -426,6 +426,19 @@ def run(project, compiled, kind, results):
                 check(again < 2, f"moved list: the row is read again within 2 s ({again} s)")
                 retry, done = outcome(row, want[row], after)[name]
                 check(retry() == 0 and worked(done)[0] is not None, f"moved list: {name} works the first time on the row read again", do()["selected"])
+        if kind == "lbarray":
+            # A sort by header also changes the header, so the values read before it are dropped at once: a
+            # client can act while the row says only that it is loading.
+            before = fresh()
+            act = outcome(2, before["order"][2], before)["select"][0]
+            cell = table().cell(place["number"], 2)
+            after = do('LISTBOX SORT COLUMNS(*; "Lines"; 1; <)')
+            ax.wait_for(lambda: cell.read("AXValue") == "Loading", "The row never said that it is loading", timeout=5)
+            act()
+            time.sleep(2)
+            check(after["order"][2] != before["order"][2] and not do()["selected"], "sorted by header: selecting a row that is loading changes nothing", do()["selected"])
+            ax.wait_for(lambda: text(2, "number") == str(number(after["order"][2])), "The row was not read again", timeout=10)
+            check(select(2) == 0 and worked(lambda f: f["selected"] == [after["order"][2]])[0] is not None, "sorted by header: selecting works the first time on the row read again")
         check(not (resources / "error.json").exists(), "the fixture reports no error", load("error.json"))
     except (AssertionError, RuntimeError, StopIteration, ValueError, IndexError, TypeError) as error:
         check(False, "the run finished", f"{type(error).__name__} {error} {load('error.json')} {[w.read('AXTitle') for w in ax.application(process.pid).read('AXWindows') or []] if process.poll() is None else process.returncode}")

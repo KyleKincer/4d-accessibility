@@ -109,6 +109,16 @@ static void ExpectedRowTests(void) {
     Check([[model publishedRow:first][@"edited"] isEqual:@[@"column-0"]], "a row typed into says which column until it is read again");
     [session exchange:@{@"snapshot": Snapshot(grid, 3), @"gridPages": @[page]} now:0.6];
     Check(![model publishedRow:first][@"edited"], "a row read since its edit is compared whole again");
+    NSString *seen = page[@"rows"][0][@"cells"][0][@"value"];
+    grid[@"order"] = @2; grid[@"columns"][0][@"label"] = @"Sorted";
+    [session exchange:@{@"snapshot": Snapshot(grid, 4)} now:0.7];
+    Check(![model cachedCellForRow:first column:@"column-0"] && [[model publishedRow:first][@"cells"][@"column-0"][@"value"] isEqual:seen],
+          "after a new order, a row not read again still says what a client last saw");
+    request = [model takeRequestsAtTime:0.7].firstObject;
+    if (!request) { [model cellForRow:first column:@"column-0" now:0.7]; request = [model takeRequestsAtTime:0.7].firstObject; }
+    page = Copy(Page(request, grid)); page[@"rows"][0][@"cells"][0][@"value"] = @"another record";
+    [model acceptPage:page now:0.8];
+    Check([[model publishedRow:first][@"cells"][@"column-0"][@"value"] isEqual:@"another record"], "what is read after a new order replaces it");
 }
 static void OutlineTests(void) {
     NSDictionary *valid = Outline();

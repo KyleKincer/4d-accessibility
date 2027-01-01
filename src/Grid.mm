@@ -358,6 +358,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
     NSMutableSet *_asked;  // Queued keys a client asked for that the host does not know of yet.
     NSMutableSet *_admitted;  // Queued keys the host was told of, until it takes them: asking again does not hold them back.
     NSMutableDictionary *_edits;  // Row: when a cell of it was last open or edited, and which columns.
+    NSDictionary *_pastPages, *_pastDescriptor;  // What clients had before the order last changed.
     BOOL _admits;
     NSUInteger _cacheBytes;
     NSUInteger _cacheSerial;
@@ -389,6 +390,8 @@ void AXBWithoutClientReads(void (^block)(void)) {
         if (!_active) return;
         BOOL changed = ![_descriptor[@"generation"] isEqual:descriptor[@"generation"]] || ![_descriptor[@"order"] isEqual:descriptor[@"order"]];
         if (changed) {
+            // No longer readable, but still what a client last saw of a row not read again yet.
+            if (_pages.count) { _pastPages = [_pages copy]; _pastDescriptor = _descriptor; }
             [_pages removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; [_edits removeAllObjects]; _cacheBytes = 0;
             _cacheSerial++;
         } else if (descriptor[@"values"] && ![_descriptor[@"values"] isEqual:descriptor[@"values"]]) {
@@ -530,13 +533,9 @@ void AXBWithoutClientReads(void (^block)(void)) {
         return YES;
     }
 }
-- (NSArray *)pageKeysForRow:(NSString *)row {
-    NSUInteger r = [self indexOfRow:row];
+- (NSArray *)pageKeysForRow:(NSUInteger)r columns:(NSUInteger)count {
     NSMutableArray *keys = [NSMutableArray new];
-    if (r != NSNotFound) for (NSUInteger c = 0; c < [_descriptor[@"columns"] count]; c += ColumnBatch) {
-        NSArray *key = [self pageKeyForRow:r column:c];
-        if (_pages[key]) [keys addObject:key];
-    }
+    for (NSUInteger c = 0; c < count; c += ColumnBatch) [keys addObject:[self pageKeyForRow:r column:c]];
     return keys;
 }
 - (NSDictionary *)publishedRow:(NSString *)row {
@@ -546,9 +545,23 @@ void AXBWithoutClientReads(void (^block)(void)) {
         NSDictionary *edit = _edits[row];
         NSMutableDictionary *cells = [NSMutableDictionary new];
         BOOL edited = NO;
-        for (NSArray *key in [self pageKeysForRow:row]) {
-            if (edit && [_pages[key][@"asked"] doubleValue] < [edit[@"at"] doubleValue]) edited = YES;
-            for (NSDictionary *cell in _pages[key][@"page"][@"rows"][r - [key[0] unsignedIntegerValue]][@"cells"]) {
+        if (r == NSNotFound) return nil;
+        NSDictionary *pages = _pages;
+        NSArray *keys = [self pageKeysForRow:r columns:[_descriptor[@"columns"] count]];
+        BOOL read = NO;
+        for (NSArray *key in keys) if (pages[key]) read = YES;
+        if (!read && _pastPages) {
+            NSArray *rows = _pastDescriptor[@"rows"];
+            // Nearly always the same place: keys that are places keep it.
+            if (r >= rows.count || ![rows[r] isEqual:row]) r = [rows indexOfObject:row];
+            if (r == NSNotFound) return nil;
+            pages = _pastPages;
+            keys = [self pageKeysForRow:r columns:[_pastDescriptor[@"columns"] count]];
+        }
+        for (NSArray *key in keys) {
+            if (!pages[key]) continue;
+            if (edit && [pages[key][@"asked"] doubleValue] < [edit[@"at"] doubleValue]) edited = YES;
+            for (NSDictionary *cell in pages[key][@"page"][@"rows"][r - [key[0] unsignedIntegerValue]][@"cells"]) {
                 if ([cell[@"protected"] boolValue] || [cell[@"unread"] boolValue] || [cell[@"role"] isEqual:@"button"]) continue;
                 NSString *value = cell[@"value"] ?: @"";
                 // The start of a long text tells the row, without sending all of it back.
@@ -564,9 +577,11 @@ void AXBWithoutClientReads(void (^block)(void)) {
 }
 - (void)expireRow:(NSString *)row {
     @synchronized(self) {
-        for (NSArray *key in [self pageKeysForRow:row]) {
+        NSUInteger r = [self indexOfRow:row];
+        if (r == NSNotFound) return;
+        for (NSArray *key in [self pageKeysForRow:r columns:[_descriptor[@"columns"] count]]) {
             NSMutableDictionary *entry = [_pages[key] mutableCopy]; entry[@"time"] = @(-DBL_MAX);
-            _pages[key] = [entry copy];
+            if (entry) _pages[key] = [entry copy];
             [_requested removeObjectForKey:key];
             [_queued addObject:key];
         }
@@ -582,7 +597,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
 }
 - (void)invalidate {
     @synchronized(self) {
-        _active = NO; [_edits removeAllObjects]; [_pages removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects];
+        _active = NO; _pastPages = nil; _pastDescriptor = nil; [_edits removeAllObjects]; [_pages removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects];
         _descriptor = nil; _rowIndexes = nil; _columnIndexes = nil; _outlineChildren = nil; _cacheBytes = 0;
     }
 }
