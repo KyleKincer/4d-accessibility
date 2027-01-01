@@ -42,6 +42,8 @@ C_OBJECT(AXB_ALPGridValue; $0; $1; $2)
 C_LONGINT(AXB_ALPGridValue; $3)
 
 C_BOOLEAN(AXB_ALPProtected; $0)
+C_BOOLEAN(AXB_ALPSameRows; $0)
+C_OBJECT(AXB_ALPSameRows; $1; $2)
 C_LONGINT(AXB_ALPProtected; $1; $2; $3)
 C_OBJECT(AXB_ALPEditor; $0; $1)
 C_TEXT(AXB_ALPEditor; $2)

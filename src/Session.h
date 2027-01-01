@@ -23,6 +23,8 @@
 - (NSDictionary *)controlInputNode:(NSDictionary *)input;
 - (void)finishControlInput:(NSDictionary *)input accepted:(BOOL)accepted;
 - (void)noteMenuForControlInput:(NSString *)action;
+// A menu closed: the choice made in a list cell's menu, if that was it, reaches the cell now.
+- (void)noteMenuEndedAt:(NSTimeInterval)now;
 - (AXBGrid *)gridForNode:(NSString *)nodeID;
 // What the host last took of the changes since its last description: the significant-change and
 // whole-form counts, and whether the idle interval asks to check every object again. Guarded by the session.

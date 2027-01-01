@@ -72,6 +72,76 @@ static void ProtectedTests(void) {
     Check(AXBValidateGridPage(page(@{@"value": @"\u2022\u2022\u2022"})) != nil, "a protected cell cannot carry a mark for each character");
     Check(AXBValidateGridPage(page(@{@"editable": @YES})) != nil, "a protected cell cannot offer editing");
 }
+static void ExpectedRowTests(void) {
+    NSMutableDictionary *grid = Copy(Descriptor(4));
+    grid[@"columns"] = [grid[@"columns"] subarrayWithRange:NSMakeRange(0, 3)];
+    grid[@"actions"] = @{@"select": @YES, @"edit": @YES, @"reveal": @YES};
+    NSString *first = grid[@"rows"][0], *second = grid[@"rows"][1];
+    AXBSession *session = [[AXBSession alloc] initWithIdentifier:@"expected-rows" windowID:90];
+    [session exchange:@{@"snapshot": Snapshot(grid, 1)} now:0];
+    AXBGrid *model = [session gridForNode:@"grid"];
+    [model cellForRow:first column:@"column-0" now:0];
+    NSDictionary *request = [session exchange:@{@"snapshot": Snapshot(grid, 1)} now:0][@"gridRequests"][0];
+    Check([session enqueueNode:@"grid" revision:@1 operation:@"gridSelect" value:@[second] now:0], "a row can be selected before its values are read");
+    NSDictionary *action = [session exchange:@{@"snapshot": Snapshot(grid, 1)} now:0][@"action"];
+    Check(action && !action[@"expectedRows"], "an action on a row nobody read names no values");
+    NSMutableDictionary *page = Copy(Page(request, grid));
+    NSMutableDictionary *secret = page[@"rows"][0][@"cells"][1];
+    secret[@"value"] = @""; secret[@"protected"] = @YES;
+    page[@"rows"][0][@"cells"][2][@"value"] = [@"" stringByPaddingToLength:5000 withString:@"long " startingAtIndex:0];
+    [session exchange:@{@"snapshot": Snapshot(grid, 1), @"gridPages": @[page], @"receipt": @{@"id": action[@"id"], @"status": @"completed", @"message": @"done"}} now:0.1];
+    Check([session enqueueNode:@"grid" revision:@1 operation:@"gridSelect" value:@[first] now:0.1], "a row read can be selected");
+    action = [session exchange:@{@"snapshot": Snapshot(grid, 1)} now:0.1][@"action"];
+    NSDictionary *cells = action[@"expectedRows"][first][@"cells"];
+    Check([action[@"expectedRows"] count] == 1 && [cells[@"column-0"][@"value"] isEqual:page[@"rows"][0][@"cells"][0][@"value"]], "an action carries what was published for its row alone");
+    Check(!cells[@"column-1"], "an action carries nothing of a password cell");
+    Check([cells[@"column-2"][@"value"] length] == 1000, "an action carries the start of a long text");
+    Check(!action[@"expectedRows"][first][@"edited"], "a row nobody edited is compared whole");
+    NSDictionary *reply = [session exchange:@{@"snapshot": Snapshot(grid, 1), @"receipt": @{@"id": action[@"id"], @"status": @"rejected", @"message": @"moved"}} now:0.2];
+    Check([reply[@"gridRequests"] count] == 1 && [reply[@"gridRequests"][0][@"row"] isEqual:@0], "a refused action has its row read again in the same exchange");
+    Check([[model cellForRow:first column:@"column-0" now:0.2][@"value"] length], "the last values stay readable until then");
+    [session exchange:@{@"snapshot": Snapshot(grid, 1), @"gridPages": @[page]} now:0.3];
+    grid[@"focused"] = @{@"row": first, @"column": @"column-0", @"value": @"typed", @"selection": @[@0, @0]};
+    [session exchange:@{@"snapshot": Snapshot(grid, 2)} now:0.4];
+    [grid removeObjectForKey:@"focused"];
+    reply = [session exchange:@{@"snapshot": Snapshot(grid, 3)} now:0.5];
+    Check([reply[@"gridRequests"] count] == 1, "a row is read again when its editor closes");
+    Check([[model publishedRow:first][@"edited"] isEqual:@[@"column-0"]], "a row typed into says which column until it is read again");
+    [session exchange:@{@"snapshot": Snapshot(grid, 3), @"gridPages": @[page]} now:0.6];
+    Check(![model publishedRow:first][@"edited"], "a row read since its edit is compared whole again");
+    // Nobody asks for the row from here on, and a page is on its way when the edit ends.
+    [model cellForRow:first column:@"column-0" now:2];
+    Check([[session exchange:@{@"snapshot": Snapshot(grid, 3)} now:2][@"gridRequests"] count] == 1, "a stale page is asked for");
+    grid[@"focused"] = @{@"row": first, @"column": @"column-0", @"value": @"typed", @"selection": @[@0, @0]};
+    [session exchange:@{@"snapshot": Snapshot(grid, 4)} now:2.1];
+    [model acceptPage:page now:2.1];
+    Check(![[session exchange:@{@"snapshot": Snapshot(grid, 4)} now:2.15][@"gridRequests"] count], "a row is not read over and over while its editor is open");
+    [model cellForRow:first column:@"column-0" now:2.7]; [model takeRequestsAtTime:2.7];
+    [grid removeObjectForKey:@"focused"];
+    [model noteEditOfRow:first column:@"column-0" ended:YES now:3];
+    [model acceptPage:page now:3];
+    Check([[model publishedRow:first][@"edited"] count] == 1, "a page asked for before an edit ended does not show it");
+    reply = [session exchange:@{@"snapshot": Snapshot(grid, 5)} now:3];
+    Check([reply[@"gridRequests"] count] == 1, "a page already on its way does not cancel reading an edited row again");
+    [session exchange:@{@"snapshot": Snapshot(grid, 5), @"gridPages": @[page]} now:3.1];
+    Check(![model publishedRow:first][@"edited"], "an edited row is compared whole again though no client read it");
+    [model noteEditOfRow:first column:@"column-0" ended:YES now:3.8];
+    [model takeRequestsAtTime:3.3]; [model acceptPage:page now:3.4];
+    Check([[model publishedRow:first][@"edited"] count] == 1, "a row read before a menu's choice has settled still counts as edited");
+    Check(![[model takeRequestsAtTime:3.7] count] && [[model takeRequestsAtTime:3.8] count] == 1, "it is read once more when the choice has settled");
+    [model acceptPage:page now:3.9];
+    Check(![model publishedRow:first][@"edited"] && ![[model takeRequestsAtTime:4] count], "and then no more");
+    NSString *seen = page[@"rows"][0][@"cells"][0][@"value"];
+    grid[@"order"] = @2; grid[@"columns"][0][@"label"] = @"Sorted";
+    [session exchange:@{@"snapshot": Snapshot(grid, 6)} now:4.5];
+    Check(![model cachedCellForRow:first column:@"column-0"] && [[model publishedRow:first][@"cells"][@"column-0"][@"value"] isEqual:seen],
+          "after a new order, a row not read again still says what a client last saw");
+    request = [model takeRequestsAtTime:4.5].firstObject;
+    if (!request) { [model cellForRow:first column:@"column-0" now:4.5]; request = [model takeRequestsAtTime:4.5].firstObject; }
+    page = Copy(Page(request, grid)); page[@"rows"][0][@"cells"][0][@"value"] = @"another record";
+    [model acceptPage:page now:4.6];
+    Check([[model publishedRow:first][@"cells"][@"column-0"][@"value"] isEqual:@"another record"], "what is read after a new order replaces it");
+}
 static void OutlineTests(void) {
     NSDictionary *valid = Outline();
     Check(AXBValidateGrid(valid) == nil, "nested outline accepts explicit unknown selection and repeated labels");
@@ -195,6 +265,7 @@ int main(void) {
     @autoreleasepool {
         OutlineTests();
     ProtectedTests();
+        ExpectedRowTests();
         OutlineDisclosureTests();
         NSMutableDictionary *clickGrid = Copy(Descriptor(2));
         NSString *row0 = clickGrid[@"rows"][0], *row1 = clickGrid[@"rows"][1];

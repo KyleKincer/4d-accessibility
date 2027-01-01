@@ -222,7 +222,7 @@ $result:=New object("status"; "rejected"; "message"; "Stale or unavailable contr
 If (($action.session=$context.session) & ($action.revision=$context.revision) & (Current form window=Frontmost window))
  $route:=$tree.routes[$action.node]
  If (($route#Null) & (Value type($route)=Is object))
-  $local:=New object("id"; $action.id; "node"; $route.localID; "operation"; $action.operation; "value"; $action.value)
+  $local:=New object("id"; $action.id; "node"; $route.localID; "operation"; $action.operation; "value"; $action.value; "expectedRows"; $action.expectedRows)
   $node:=$route.node
   $allowed:=($node.enabled | ($action.operation="reveal")) & $node.visible
   If ($action.operation="selectRows")

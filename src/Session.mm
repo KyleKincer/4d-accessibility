@@ -547,6 +547,7 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
     NSDictionary *_controlInputState;
     NSDictionary *_controlInputResult;
     BOOL _controlMenuOpened;
+    NSDictionary *_menuCell;  // The list cell whose menu is open: {node, row, column}.
     BOOL _claimed;
     uint64_t _claimedSignificant, _claimedMinor;
     NSTimeInterval _claimedAt;
@@ -711,10 +712,18 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
         if (!_active || !_delivered || ![_pending[@"id"] isEqual:action] || ![_controlInput[@"action"] isEqual:action] ||
             ![_pending[@"operation"] isEqual:@"gridPress"] || ![_pending[@"value"][@"expectedCell"][@"role"] isEqual:@"popup"]) return;
         _controlMenuOpened = YES;
+        _menuCell = @{@"node": _pending[@"node"], @"row": _pending[@"value"][@"row"], @"column": _pending[@"value"][@"column"]};
         // The verified native menu is already open. Mouse-down can keep
         // tracking until the user chooses or cancels, while 4D continues
         // polling. Acknowledge opening now, before that tracking call returns.
         _controlInputResult = @{@"action": action, @"accepted": @YES, @"menuOpened": @YES};
+    }
+}
+- (void)noteMenuEndedAt:(NSTimeInterval)now {
+    @synchronized(self) {
+        // The application's own handlers run after the menu closes: allow them a moment.
+        if (_menuCell) [_grids[_menuCell[@"node"]] noteEditOfRow:_menuCell[@"row"] column:_menuCell[@"column"] ended:YES now:now + 0.3];
+        _menuCell = nil;
     }
 }
 - (BOOL)canPostEditorInput:(NSDictionary *)input {
@@ -805,6 +814,7 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
             _lastReceiptID = receipt[@"id"];
             _lastReceipt = receipt;
             _lastResult = receipt;
+            [self noteGridResult:[receipt[@"status"] isEqual:@"completed"] now:now];
             _pending = nil;
             _pendingState = nil;
             _pendingGridValue = nil;
@@ -840,8 +850,13 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
             if (grid && ![grid.descriptor[@"generation"] isEqual:node[@"grid"][@"generation"]]) {
                 [grid invalidate]; grid = nil;
             }
+            NSDictionary *open = grid.descriptor[@"focused"], *opens = node[@"grid"][@"focused"];
             if (grid) [grid update:node[@"grid"]];
             else _grids[key] = [[AXBGrid alloc] initWithNode:key descriptor:node[@"grid"]];
+            // A cell being typed into, by anyone, differs from what was read, until it is read again.
+            if (open[@"value"] && !([open[@"row"] isEqual:opens[@"row"]] && [open[@"column"] isEqual:opens[@"column"]]))
+                [_grids[key] noteEditOfRow:open[@"row"] column:open[@"column"] ended:YES now:now];
+            if (opens[@"value"]) [_grids[key] noteEditOfRow:opens[@"row"] column:opens[@"column"] ended:NO now:now];
         }
         for (NSString *key in [_grids.allKeys copy]) if (![seenGrids containsObject:key]) {
             [_grids[key] invalidate]; [_grids removeObjectForKey:key];
@@ -936,6 +951,7 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
         NSMutableDictionary *entry = [request mutableCopy];
         entry[@"at"] = @(now);
         entry[@"target"] = TargetState(_snapshot, action);
+        entry[@"rows"] = action[@"expectedRows"] ?: @{};
         [_waiting addObject:entry];
         return YES;
     }
@@ -951,8 +967,51 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
         NSDictionary *gridValue = nil;
         NSDictionary *action = [self actionForNode:entry[@"node"] revision:_snapshot[@"revision"] operation:entry[@"operation"] value:value
                                   observedSnapshot:nil now:now gridValue:&gridValue];
-        if (action && [TargetState(_snapshot, action) isEqual:entry[@"target"]]) [self startAction:action gridValue:gridValue now:now];
+        if (!action || ![TargetState(_snapshot, action) isEqual:entry[@"target"]]) continue;
+        if ([entry[@"rows"] count]) {
+            // The rows as they were when the client asked. An action that ran since can have edited them.
+            NSMutableDictionary *asked = [action mutableCopy], *rows = [NSMutableDictionary new];
+            for (NSString *key in entry[@"rows"]) {
+                NSMutableDictionary *row = [entry[@"rows"][key] mutableCopy];
+                NSArray *edited = [_grids[entry[@"node"]] publishedRow:key][@"edited"];
+                if (edited) row[@"edited"] = edited;
+                rows[key] = row;
+            }
+            asked[@"expectedRows"] = rows;
+            action = [asked copy];
+        }
+        [self startAction:action gridValue:gridValue now:now];
     }
+}
+// The rows an action on a list is meant for, as they were last published: the host compares them
+// with its rows before it acts, as a row's key can be only its place. Of a selection, only the rows
+// it adds count, or if it adds none those it names or drops; the first few of many tell enough.
+- (NSDictionary *)expectedRowsForGrid:(AXBGrid *)grid operation:(NSString *)operation value:(id)value {
+    NSArray *keys = nil;
+    if ([operation isEqual:@"gridSelect"]) {
+        NSSet *wanted = [NSSet setWithArray:value];
+        NSMutableArray *added = [NSMutableArray new], *kept = [NSMutableArray new], *removed = [NSMutableArray new];
+        NSSet *selected = [NSSet setWithArray:grid.descriptor[@"selected"] ?: @[]];
+        for (NSString *key in value) [[selected containsObject:key] ? kept : added addObject:key];
+        if (!added.count) for (NSString *key in selected) if (![wanted containsObject:key]) [removed addObject:key];
+        keys = added.count ? added : [removed arrayByAddingObjectsFromArray:kept];
+    } else if ([@[@"gridEdit", @"gridPress", @"gridSetValue"] containsObject:operation] && !value[@"expectedEditor"]) keys = @[value[@"row"]];
+    NSMutableDictionary *rows = [NSMutableDictionary new];
+    for (NSString *key in keys) {
+        if (rows.count >= 32) break;
+        NSDictionary *row = [grid publishedRow:key];
+        if (row) rows[key] = row;
+    }
+    return rows.count ? rows : nil;
+}
+- (void)noteGridResult:(BOOL)completed now:(NSTimeInterval)now {
+    AXBGrid *grid = _grids[_pending[@"node"]];
+    if (!grid || ![_pending[@"operation"] hasPrefix:@"grid"]) return;
+    if (!completed) for (NSString *row in _pending[@"expectedRows"]) [grid expireRow:row];
+    // An opened menu changes its cell only once a choice is made: see noteMenuEndedAt:.
+    else if ([@[@"gridPress", @"gridSetValue", @"gridReplaceSelection"] containsObject:_pending[@"operation"]] &&
+             ![_pending[@"value"][@"expectedCell"][@"role"] isEqual:@"popup"])
+        [grid noteEditOfRow:_pending[@"value"][@"row"] column:_pending[@"value"][@"column"] ended:YES now:now];
 }
 - (void)startAction:(NSDictionary *)action gridValue:(NSDictionary *)gridValue now:(NSTimeInterval)now {
     _pending = action;
@@ -1097,6 +1156,8 @@ NSString *AXBValidateEnvelopeParts(NSDictionary *envelope, NSDictionary *byID) {
             @"node": nodeID, @"revision": _snapshot[@"revision"], @"operation": operation} mutableCopy];
         if (![revision isEqual:_snapshot[@"revision"]]) action[@"requestedRevision"] = revision;
         if (value) action[@"value"] = value;
+        NSDictionary *expected = _grids[nodeID] ? [self expectedRowsForGrid:_grids[nodeID] operation:operation value:value] : nil;
+        if (expected) action[@"expectedRows"] = expected;
         if (![NSJSONSerialization isValidJSONObject:action]) return nil;
         NSData *actionBytes = [NSJSONSerialization dataWithJSONObject:action options:0 error:nil];
         if (!actionBytes || actionBytes.length > AXBLimits::payload) return nil;
