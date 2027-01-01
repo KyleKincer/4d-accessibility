@@ -16,7 +16,19 @@
   | Ordinary fields | 3 of 20 | 20 of 20 | 0 of 20 | 20 of 20 |
 
   No value was given for the wrong cell. The lists were collection, array and selection list boxes and a list subform. "Before" is this version without the change. [Fast entry acceptance](test_fast_entry_fixture.py).
-- The three misses under Rosetta were in one run of eight scans sent with no pause between them. The text arrived, but was not marked as complete (`AXBValueComplete`). A tool that needs the whole value should check that attribute. Scans half a second apart were all heard whole.
+- The three misses under Rosetta were in one run of eight scans sent with no pause between them. The text arrived, but was not marked as complete (`AXBValueComplete`). Scans half a second apart were all heard whole.
+- When every processor core is busy, some scans are still not heard whole. With eight busy processes on a Mac with eight cores, 164 scans a run, compiled, Apple silicon:
+
+  | | Before, one run | 0.45.0, two runs |
+  | --- | --- | --- |
+  | Heard whole and marked complete when the cell was left | 4 | 137 and 136 |
+  | Heard whole, but not when the cell was left | 6 | 0 and 0 |
+  | Text arrived, but never marked complete | 93 | 25 and 26 |
+  | Full text never heard | 61 | 2 and 2 |
+  | Given for the wrong cell | 0 | 0 and 0 |
+
+  The likely cause is that 4D handles the last keys after the bridge has looked. This has not been confirmed.
+- **If you write such a tool,** treat a value as possibly partial unless `AXBValueComplete` is 1, and read it again or ask the user before relying on it.
 
 **A list column with the `%password` font no longer gives its text while the bridge is dormant**
 
