@@ -62,6 +62,14 @@ For a grid, resolve the table identifier with `find`. This function deliberately
 
 Grid values and cell permissions load on demand. Before editing a cell you expect to be editable, wait with a bounded timeout for `cell.is_settable("AXValue")`. A newly added or distant cell can exist before that becomes true. Send the edit once, then verify the actual editor value and normal commit. `AXPress` follows the same permission: on a cell you can edit it opens the editor, and on any other it selects the row. In an enterable column, which is 4D's default, a press before the cell's value has loaded does nothing and returns `kAXErrorFailure` (-25200): press again, with a bounded timeout, until it returns 0. Do not repeat a press that returned `kAXErrorCannotComplete` (-25204), which can mean that it opened a modal dialog. Other refused actions still return 0, because AppKit does not pass a refusal on: a reveal sent while another action is under way is one. So a 0 is never proof that something happened. To select a row whatever its cells allow, press the row or set the table's `AXSelectedRows`. If the permission stays false, inspect the cell and application state; a read-only or disabled cell must remain protected.
 
+**Success means accepted, not done.** A list action is queued: the call returns 0 when the plugin accepts it, and 4D carries it out a moment later. Just before it does, it compares the row with the values last published for it, because a list without configured keys names its rows by place. If the row has changed, as after a sort or a new selection, nothing is done and the row is read again. The call has already returned 0. So:
+
+1. Perform the action once.
+2. Wait, with a timeout, for its result: the table's `AXSelectedRows`, the open editor, or the cell's value.
+3. If it did not happen, read the row again, check that it is still the record you want, and repeat the action.
+
+Read a row again before acting on it if the list may have changed since. Once the new row has been published, its place is taken to mean the new record. Two rows that show the same text cannot be told apart.
+
 Read `root.read("AXHelp")` before and after the action. Queued/waiting messages mean the application has not finished. A previous completed receipt can still be present immediately after sending another request. Use the expected control/model change as the completion check, and inspect failures before retrying. A rejected receipt does not prove rollback. For action/receipt correlation during deeper diagnosis, inspect `AXB_FormRoots[String(Current form window)].context.receipt` from the root's existing debugger context, for any root type; otherwise use the standard `AXHelp` receipt and resulting UI state.
 
 This recipe exercises standard AX actions. It does not validate VoiceOver speech, keyboard order, native validation or business results by itself. Continue with [the scenario checks](VERIFY.md#scenario-checks).

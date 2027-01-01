@@ -46,6 +46,14 @@ NSDictionary *AXBGridGroupActionState(NSDictionary *descriptor, NSString *row);
 - (BOOL)admitClientRequests;
 // A stale generation/order response is ignored. Invalid current data rejects.
 - (BOOL)acceptPage:(NSDictionary *)page now:(NSTimeInterval)now;
+// What clients were last given for a row: {cells: {column: {value, checked}}}, without protected,
+// unread or button cells, or nil when nothing was read. A client can have edited the row, and the
+// application worked out its other cells again, since: edited then names the columns edited.
+- (NSDictionary *)publishedRow:(NSString *)row;
+// A cell is open for typing, or an edit of it ended. Its row is read again when ended.
+- (void)noteEditOfRow:(NSString *)row column:(NSString *)column ended:(BOOL)ended now:(NSTimeInterval)now;
+// Ask the host for a row's pages again now; what they hold stays readable until they arrive.
+- (void)expireRow:(NSString *)row;
 - (void)invalidate;
 @end
 

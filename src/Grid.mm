@@ -4,6 +4,7 @@
 #include <cmath>
 
 static const NSUInteger RowBatch = 16, ColumnBatch = 8, PageLimit = 32, RequestLimit = 8;
+static const NSUInteger ComparedText = 1000;
 static const NSUInteger CacheByteLimit = 8 * 1024 * 1024;
 static BOOL Text(id value, NSUInteger maximum, BOOL nonempty = NO) {
     return [value isKindOfClass:NSString.class] && [value length] <= maximum &&
@@ -356,6 +357,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
     NSMutableOrderedSet *_queued;
     NSMutableSet *_asked;  // Queued keys a client asked for that the host does not know of yet.
     NSMutableSet *_admitted;  // Queued keys the host was told of, until it takes them: asking again does not hold them back.
+    NSMutableDictionary *_edits;  // Row: when a cell of it was last open or edited, and which columns.
     BOOL _admits;
     NSUInteger _cacheBytes;
     NSUInteger _cacheSerial;
@@ -366,7 +368,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
     if ((self = [super init])) {
         _nodeID = [nodeID copy]; _active = YES;
         _pages = [NSMutableDictionary new]; _requested = [NSMutableDictionary new];
-        _recent = [NSMutableArray new]; _queued = [NSMutableOrderedSet new]; _asked = [NSMutableSet new]; _admitted = [NSMutableSet new];
+        _recent = [NSMutableArray new]; _queued = [NSMutableOrderedSet new]; _asked = [NSMutableSet new]; _admitted = [NSMutableSet new]; _edits = [NSMutableDictionary new];
         [self update:descriptor];
     }
     return self;
@@ -387,7 +389,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
         if (!_active) return;
         BOOL changed = ![_descriptor[@"generation"] isEqual:descriptor[@"generation"]] || ![_descriptor[@"order"] isEqual:descriptor[@"order"]];
         if (changed) {
-            [_pages removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; _cacheBytes = 0;
+            [_pages removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; [_edits removeAllObjects]; _cacheBytes = 0;
             _cacheSerial++;
         } else if (descriptor[@"values"] && ![_descriptor[@"values"] isEqual:descriptor[@"values"]]) {
             // The host read the rows again: its pages stay readable, but are due to be read again.
@@ -514,7 +516,7 @@ void AXBWithoutClientReads(void (^block)(void)) {
         NSArray *key = [self pageKeyForRow:start column:column];
         if (![_pages[key][@"page"] isEqual:page]) _cacheSerial++;
         _cacheBytes -= [_pages[key][@"bytes"] unsignedIntegerValue];
-        _pages[key] = @{@"page": page, @"time": @(outdated ? -DBL_MAX : now), @"bytes": @(bytes.length)};
+        _pages[key] = @{@"page": page, @"time": @(outdated ? -DBL_MAX : now), @"asked": _requested[key] ?: @0, @"bytes": @(bytes.length)};
         _cacheBytes += bytes.length;
         [_requested removeObjectForKey:key];
         // A client's request made since the host read this page still needs a fresh read.
@@ -528,9 +530,59 @@ void AXBWithoutClientReads(void (^block)(void)) {
         return YES;
     }
 }
+- (NSArray *)pageKeysForRow:(NSString *)row {
+    NSUInteger r = [self indexOfRow:row];
+    NSMutableArray *keys = [NSMutableArray new];
+    if (r != NSNotFound) for (NSUInteger c = 0; c < [_descriptor[@"columns"] count]; c += ColumnBatch) {
+        NSArray *key = [self pageKeyForRow:r column:c];
+        if (_pages[key]) [keys addObject:key];
+    }
+    return keys;
+}
+- (NSDictionary *)publishedRow:(NSString *)row {
+    @synchronized(self) {
+        if (AXBGridRowIsGroup(_descriptor, row)) return nil;
+        NSUInteger r = [self indexOfRow:row];
+        NSDictionary *edit = _edits[row];
+        NSMutableDictionary *cells = [NSMutableDictionary new];
+        BOOL edited = NO;
+        for (NSArray *key in [self pageKeysForRow:row]) {
+            if (edit && [_pages[key][@"asked"] doubleValue] < [edit[@"at"] doubleValue]) edited = YES;
+            for (NSDictionary *cell in _pages[key][@"page"][@"rows"][r - [key[0] unsignedIntegerValue]][@"cells"]) {
+                if ([cell[@"protected"] boolValue] || [cell[@"unread"] boolValue] || [cell[@"role"] isEqual:@"button"]) continue;
+                NSString *value = cell[@"value"] ?: @"";
+                // The start of a long text tells the row, without sending all of it back.
+                if (value.length > ComparedText) value = [value substringToIndex:[value rangeOfComposedCharacterSequenceAtIndex:ComparedText].location];
+                NSMutableDictionary *given = [@{@"value": value} mutableCopy];
+                if (cell[@"checked"]) given[@"checked"] = cell[@"checked"];
+                cells[cell[@"column"]] = given;
+            }
+        }
+        if (!cells.count) return nil;
+        return edited ? @{@"cells": cells, @"edited": [edit[@"columns"] allObjects]} : @{@"cells": cells};
+    }
+}
+- (void)expireRow:(NSString *)row {
+    @synchronized(self) {
+        for (NSArray *key in [self pageKeysForRow:row]) {
+            NSMutableDictionary *entry = [_pages[key] mutableCopy]; entry[@"time"] = @(-DBL_MAX);
+            _pages[key] = [entry copy];
+            [_requested removeObjectForKey:key];
+            [_queued addObject:key];
+        }
+    }
+}
+- (void)noteEditOfRow:(NSString *)row column:(NSString *)column ended:(BOOL)ended now:(NSTimeInterval)now {
+    @synchronized(self) {
+        if (!_active || [self indexOfRow:row] == NSNotFound) return;
+        NSSet *columns = _edits[row][@"columns"] ?: [NSSet set];
+        _edits[row] = @{@"at": @(now), @"columns": [columns setByAddingObject:column]};
+        if (ended) [self expireRow:row];
+    }
+}
 - (void)invalidate {
     @synchronized(self) {
-        _active = NO; [_pages removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects];
+        _active = NO; [_edits removeAllObjects]; [_pages removeAllObjects]; [_queued removeAllObjects]; [_asked removeAllObjects]; [_admitted removeAllObjects]; [_requested removeAllObjects]; [_recent removeAllObjects];
         _descriptor = nil; _rowIndexes = nil; _columnIndexes = nil; _outlineChildren = nil; _cacheBytes = 0;
     }
 }

@@ -59,6 +59,10 @@ If (New collection("gridReveal"; "gridEdit"; "gridPress"; "gridSetValue"; "gridS
  If (Not(OB Is defined($state.positions; $key)) | Not(OB Is defined($state.columns; $columnID)))
   return
  End if
+ If (Not(AXB_GridSameRows($state; $action.expectedRows)))
+  $result.message:="This row changed after it was read; read it again"
+  return
+ End if
  $column:=$state.columns[$columnID]
  $position:=$state.positions[$key]
  $data:=New object("options"; $options; "state"; $state; "action"; $action; "generation"; $descriptor.generation; "deadline"; Milliseconds+1500)
@@ -154,6 +158,10 @@ If ($options.onSelection#Null)
  If ((Value type($options.onSelection)#Is object) || Not(OB Instance of($options.onSelection; 4D.Function)))
   return
  End if
+End if
+If (Not(AXB_GridSameRows($state; $action.expectedRows)))
+ $result.message:="This row changed after it was read; read it again"
+ return
 End if
 // Preserve selected rows that subsequently became unselectable. Clearing and
 // re-adding them would ask 4D to select a restricted row as a new operation.

@@ -46,6 +46,11 @@ Else
    If ($action.operation="gridEdit")
     return New object("status"; "completed"; "message"; "AreaList checkbox is focused")
    End if
+   If (($data.options.positionalKeys=True) & Not(OB Is defined($data.options; "keys")))
+    If (Not(AXB_ALPSameRows($data.state; $action.expectedRows)))
+     return New object("status"; "rejected"; "message"; "This row changed after it was read; read it again")
+    End if
+   End if
    // Use the same process-targeted keyboard path as ordinary controls.
    // The vendor retains its entry callbacks, validation and commit/cancel.
    $data.inputSent:=True
@@ -66,6 +71,11 @@ Else
   End if
   If ($action.operation="gridEdit")
    return New object("status"; "completed"; "message"; "AreaList cell editor is focused")
+  End if
+  If (($data.options.positionalKeys=True) & Not(OB Is defined($data.options; "keys")))
+   If (Not(AXB_ALPSameRows($data.state; $action.expectedRows)))
+    return New object("status"; "rejected"; "message"; "This row changed after it was read; read it again")
+   End if
   End if
   $node:=New object("objectName"; $data.options.objectName; "gridCell"; $cell; "protected"; False; "multiline"; False)
   $textAction:=New object("id"; $action.id; "operation"; "setValue"; "value"; $action.value.text)

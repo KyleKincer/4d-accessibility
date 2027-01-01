@@ -167,6 +167,10 @@ Else
   If ((Compare strings($value.value; $data.widget.value; sk char codes)#0) | ($value.checked#$data.widget.checked))
    return New object("status"; "rejected"; "message"; "Application changed the cell before activation")
   End if
+  // The list can have moved since the step that revealed the cell: the click goes to a place.
+  If (Not(AXB_GridSameRows($data.state; $action.expectedRows)))
+   return New object("status"; "rejected"; "message"; "This row changed after it was read; read it again")
+  End if
   LISTBOX GET CELL COORDINATES(*; $data.options.objectName; $data.state.columns[$column].number; $position; $left; $top; $right; $bottom)
   $x:=($left+$right)/2
   $y:=($top+$bottom)/2
@@ -216,6 +220,9 @@ Else
   End if
   If ($action.operation="gridEdit")
    return New object("status"; "completed"; "message"; "Cell editor is focused")
+  End if
+  If (Not(AXB_GridSameRows($data.state; $action.expectedRows)))
+   return New object("status"; "rejected"; "message"; "This row changed after it was read; read it again")
   End if
   $node:=New object("objectName"; $column; "gridCell"; $cell; "protected"; False; "multiline"; LISTBOX Get property(*; $column; lk allow wordwrap)=lk yes)
   $textAction:=New object("id"; $action.id; "operation"; "setValue"; "value"; $action.value.text)

@@ -72,6 +72,44 @@ static void ProtectedTests(void) {
     Check(AXBValidateGridPage(page(@{@"value": @"\u2022\u2022\u2022"})) != nil, "a protected cell cannot carry a mark for each character");
     Check(AXBValidateGridPage(page(@{@"editable": @YES})) != nil, "a protected cell cannot offer editing");
 }
+static void ExpectedRowTests(void) {
+    NSMutableDictionary *grid = Copy(Descriptor(4));
+    grid[@"columns"] = [grid[@"columns"] subarrayWithRange:NSMakeRange(0, 3)];
+    grid[@"actions"] = @{@"select": @YES, @"edit": @YES, @"reveal": @YES};
+    NSString *first = grid[@"rows"][0], *second = grid[@"rows"][1];
+    AXBSession *session = [[AXBSession alloc] initWithIdentifier:@"expected-rows" windowID:90];
+    [session exchange:@{@"snapshot": Snapshot(grid, 1)} now:0];
+    AXBGrid *model = [session gridForNode:@"grid"];
+    [model cellForRow:first column:@"column-0" now:0];
+    NSDictionary *request = [session exchange:@{@"snapshot": Snapshot(grid, 1)} now:0][@"gridRequests"][0];
+    Check([session enqueueNode:@"grid" revision:@1 operation:@"gridSelect" value:@[second] now:0], "a row can be selected before its values are read");
+    NSDictionary *action = [session exchange:@{@"snapshot": Snapshot(grid, 1)} now:0][@"action"];
+    Check(action && !action[@"expectedRows"], "an action on a row nobody read names no values");
+    NSMutableDictionary *page = Copy(Page(request, grid));
+    NSMutableDictionary *secret = page[@"rows"][0][@"cells"][1];
+    secret[@"value"] = @""; secret[@"protected"] = @YES;
+    page[@"rows"][0][@"cells"][2][@"value"] = [@"" stringByPaddingToLength:5000 withString:@"long " startingAtIndex:0];
+    [session exchange:@{@"snapshot": Snapshot(grid, 1), @"gridPages": @[page], @"receipt": @{@"id": action[@"id"], @"status": @"completed", @"message": @"done"}} now:0.1];
+    Check([session enqueueNode:@"grid" revision:@1 operation:@"gridSelect" value:@[first] now:0.1], "a row read can be selected");
+    action = [session exchange:@{@"snapshot": Snapshot(grid, 1)} now:0.1][@"action"];
+    NSDictionary *cells = action[@"expectedRows"][first][@"cells"];
+    Check([action[@"expectedRows"] count] == 1 && [cells[@"column-0"][@"value"] isEqual:page[@"rows"][0][@"cells"][0][@"value"]], "an action carries what was published for its row alone");
+    Check(!cells[@"column-1"], "an action carries nothing of a password cell");
+    Check([cells[@"column-2"][@"value"] length] == 1000, "an action carries the start of a long text");
+    Check(!action[@"expectedRows"][first][@"edited"], "a row nobody edited is compared whole");
+    NSDictionary *reply = [session exchange:@{@"snapshot": Snapshot(grid, 1), @"receipt": @{@"id": action[@"id"], @"status": @"rejected", @"message": @"moved"}} now:0.2];
+    Check([reply[@"gridRequests"] count] == 1 && [reply[@"gridRequests"][0][@"row"] isEqual:@0], "a refused action has its row read again in the same exchange");
+    Check([[model cellForRow:first column:@"column-0" now:0.2][@"value"] length], "the last values stay readable until then");
+    [session exchange:@{@"snapshot": Snapshot(grid, 1), @"gridPages": @[page]} now:0.3];
+    grid[@"focused"] = @{@"row": first, @"column": @"column-0", @"value": @"typed", @"selection": @[@0, @0]};
+    [session exchange:@{@"snapshot": Snapshot(grid, 2)} now:0.4];
+    [grid removeObjectForKey:@"focused"];
+    reply = [session exchange:@{@"snapshot": Snapshot(grid, 3)} now:0.5];
+    Check([reply[@"gridRequests"] count] == 1, "a row is read again when its editor closes");
+    Check([[model publishedRow:first][@"edited"] isEqual:@[@"column-0"]], "a row typed into says which column until it is read again");
+    [session exchange:@{@"snapshot": Snapshot(grid, 3), @"gridPages": @[page]} now:0.6];
+    Check(![model publishedRow:first][@"edited"], "a row read since its edit is compared whole again");
+}
 static void OutlineTests(void) {
     NSDictionary *valid = Outline();
     Check(AXBValidateGrid(valid) == nil, "nested outline accepts explicit unknown selection and repeated labels");
@@ -195,6 +233,7 @@ int main(void) {
     @autoreleasepool {
         OutlineTests();
     ProtectedTests();
+        ExpectedRowTests();
         OutlineDisclosureTests();
         NSMutableDictionary *clickGrid = Copy(Descriptor(2));
         NSString *row0 = clickGrid[@"rows"][0], *row1 = clickGrid[@"rows"][1];

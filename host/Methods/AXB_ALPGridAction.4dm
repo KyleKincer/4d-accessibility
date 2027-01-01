@@ -70,6 +70,12 @@ If (New collection("gridReveal"; "gridEdit"; "gridPress"; "gridSetValue"; "gridS
  End if
  $position:=$state.positions[$key]
  $column:=$state.columns[$columnID]
+ If (($options.positionalKeys=True) & Not(OB Is defined($options; "keys")))
+  If (Not(AXB_ALPSameRows($state; $action.expectedRows)))
+   $result.message:="This row changed after it was read; read it again"
+   return
+  End if
+ End if
  // The vendor corrupts memory while reading or committing supplementary
  // Unicode, including text inserted by ordinary Paste without this bridge.
  // Reject before entering/selecting/deleting text in the tested versions.
@@ -194,6 +200,12 @@ For each ($key; $action.value)
  $requested.push($key)
  APPEND TO ARRAY($selection; $state.positions[$key])
 End for each
+If (($options.positionalKeys=True) & Not(OB Is defined($options; "keys")))
+ If (Not(AXB_ALPSameRows($state; $action.expectedRows)))
+  $result.message:="This row changed after it was read; read it again"
+  return
+ End if
+End if
 $error:=AL_SetObjects($area; ALP_Object_Selection; $selection)
 If ($error#0)
  return
