@@ -76,6 +76,7 @@
 - Other text changes are still checked ten times a second. A value that code puts in a field and replaces sooner than that can be missed.
 - After a watching tool quits, the timed check, and now the key check with it, runs until the focus and a value next change.
 - Fast entry was tested on 4D 20.8 only, and not with VoiceOver.
+- Reading a whole window while the bridge is active takes about 5% longer than with 0.44.1. On a window of 14,618 elements, six runs of each in turn on one Mac, compiled, Apple silicon, the median was 5.29 seconds (5.23 to 5.32), and 5.04 (4.95 to 5.12) with the published 0.44.1 kit. The cause is not known. The performance check for this release recorded a median of 7.07 seconds on that Mac, against a limit of 8. That did not repeat in the six runs. CPU while scrolling was 32.5% with both.
 
 Upgrade the plugin, component and host helpers together. Quit and reopen 4D: a running 4D keeps the old plugin.
 
