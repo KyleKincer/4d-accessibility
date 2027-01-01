@@ -91,6 +91,8 @@ If (Position("alp"; Form.kind)=1)
  AL_SetAreaLongProperty(Form.area; ALP_Area_UpdateData; 0)
 End if
 """,
+    # A sort by header moves the arrays the list shows; the record keys follow from one of them.
+    "Resync": "var $i : Integer\nFor ($i; 1; Size of array(aKeys))\n aKeys{$i}:=Num(aId{$i})\nEnd for\n",
     "Clear": """var $e : Integer
 ARRAY LONGINT($none; 0)
 If (Position("alp"; Form.kind)=1)
@@ -432,7 +434,7 @@ def run(project, compiled, kind, results):
             before = fresh()
             act = outcome(2, before["order"][2], before)["select"][0]
             cell = table().cell(place["number"], 2)
-            after = do('LISTBOX SORT COLUMNS(*; "Lines"; 1; <)')
+            after = do('LISTBOX SORT COLUMNS(*; "Lines"; 1; <)', "Resync")
             ax.wait_for(lambda: cell.read("AXValue") == "Loading", "The row never said that it is loading", timeout=5)
             act()
             time.sleep(2)
