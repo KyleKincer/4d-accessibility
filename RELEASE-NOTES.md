@@ -1,6 +1,6 @@
-# 0.45.0, scans into table cells are heard whole, every AreaList Pro area is in the tree, and passwords stay hidden
+# 0.45.0, tools hear scans into table cells, every AreaList Pro area is in the tree, and passwords stay hidden
 
-**Fast typing and barcode scans are no longer missed**
+**Tools hear fast typing and barcode scans, with a few exceptions**
 
 - This is for tools that watch 4D through accessibility without VoiceOver, while the bridge is dormant. They were told of changes ten times a second, so a scanner could fill a cell and leave it between two checks. The tool then heard part of the value, or nothing. Now it hears the finished value first, then where the focus went.
 - The bridge looks at the focused field when Tab, Return, Enter or a click arrives, and briefly after. It keeps nothing about the key, and does this only while a tool watches. For up to about 0.2 seconds after a cell closes, its element still answers with what was entered, as long as 4D shows that text there.
@@ -16,7 +16,8 @@
   | Ordinary fields | 3 of 20 | 20 of 20 | 0 of 20 | 20 of 20 |
 
   No value was given for the wrong cell. The lists were collection, array and selection list boxes and a list subform. "Before" is this version without the change. [Fast entry acceptance](test_fast_entry_fixture.py).
-- The three misses under Rosetta were in one run of eight scans sent with no pause between them. The text arrived, but was not marked as complete (`AXBValueComplete`). Scans half a second apart were all heard whole.
+- The three misses under Rosetta were in one run of eight scans sent with no pause between them. The text arrived, but was not marked as complete (`AXBValueComplete`). Scans half a second apart were all heard whole. In a later run on another Mac, all 164 were heard whole under Rosetta.
+- With a method that takes 120 ms for each entry, all 164 were heard whole on Apple silicon, and 162 under Rosetta. For the other two, both sent with no pause, the full text was never heard.
 - When every processor core is busy, some scans are still not heard whole. With eight busy processes on a Mac with eight cores, 164 scans a run, compiled, Apple silicon:
 
   | | Before, one run | 0.45.0, two runs |
@@ -28,7 +29,7 @@
   | Given for the wrong cell | 0 | 0 and 0 |
 
   The likely cause is that 4D handles the last keys after the bridge has looked. This has not been confirmed.
-- **If you write such a tool,** treat a value as possibly partial unless `AXBValueComplete` is 1, and read it again or ask the user before relying on it.
+- **If you write such a tool,** take the value you read as the field loses the focus, and only if `AXBValueComplete` is 1 then. Otherwise treat it as possibly partial. While someone is still typing, 1 means only that this is all the text so far: in the tests, half-typed scans had it too.
 
 **A list column with the `%password` font no longer gives its text while the bridge is dormant**
 
